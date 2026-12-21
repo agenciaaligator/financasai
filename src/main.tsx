@@ -129,7 +129,14 @@ async function clearAllAndReload(newVersion: string) {
     // CRÍTICO: preservar o hash (contém access_token de recovery do Supabase)
     const targetPath = recoveryPath || window.location.pathname || '/';
     const hashToPreserve = recoveryHash || window.location.hash || '';
-    window.location.replace(targetPath + '?v=' + newVersion + hashToPreserve);
+    // Preserva query params existentes (ex: ?tab=transactions) tirando apenas
+    // o ?v= antigo pra nao duplicar. Sem isso, Ctrl+F5 jogava o usuario
+    // sempre pra dashboard mesmo que estivesse em Transacoes, Metas, etc.
+    const currentParams = new URLSearchParams(window.location.search);
+    currentParams.delete('v');
+    const existingQuery = currentParams.toString();
+    const query = 'v=' + newVersion + (existingQuery ? '&' + existingQuery : '');
+    window.location.replace(targetPath + '?' + query + hashToPreserve);
   }
 }
 

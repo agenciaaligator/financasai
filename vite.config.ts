@@ -67,8 +67,11 @@ function versionPlugin(): Plugin {
               // Salvar nova versão
               localStorage.setItem('app_version', DEPLOYED_VERSION);
 
-              // Hard reload com query string
-              window.location.replace('/?v=' + DEPLOYED_VERSION);
+              // Preserva path + query atual (ex: /?tab=transactions) ao recarregar.
+              var p = new URLSearchParams(window.location.search);
+              p.delete('v');
+              var extra = p.toString();
+              window.location.replace((window.location.pathname || '/') + '?v=' + DEPLOYED_VERSION + (extra ? '&' + extra : '') + (window.location.hash || ''));
               return;
             }
 
@@ -81,7 +84,10 @@ function versionPlugin(): Plugin {
                   preserveAuthAndClear();
 
                   localStorage.setItem('app_version', remoteVersion);
-                  window.location.replace('/?v=' + remoteVersion);
+                  var p2 = new URLSearchParams(window.location.search);
+                  p2.delete('v');
+                  var extra2 = p2.toString();
+                  window.location.replace((window.location.pathname || '/') + '?v=' + remoteVersion + (extra2 ? '&' + extra2 : '') + (window.location.hash || ''));
                 }
               });
             }
