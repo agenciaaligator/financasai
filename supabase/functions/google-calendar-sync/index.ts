@@ -53,6 +53,9 @@ Deno.serve(async (req) => {
     url.searchParams.set("singleEvents", "true");
     url.searchParams.set("orderBy", "startTime");
     url.searchParams.set("maxResults", "250");
+    // Mesmo motivo do sync-internal: sem showDeleted, cancelados nao
+    // aparecem e o delete nao propaga pro app.
+    url.searchParams.set("showDeleted", "true");
 
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
