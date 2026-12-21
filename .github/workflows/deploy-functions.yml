@@ -1,0 +1,92 @@
+name: Deploy Supabase Functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+  workflow_dispatch:
+    inputs:
+      function:
+        description: 'Function name (empty = deploy all)'
+        required: false
+        default: ''
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: fsamlnlabdjoqpiuhgex
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Determine functions to deploy
+        id: fns
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ALL=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
+            | grep -Ev '^(_|\.)' | sort)
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT="${{ github.event.inputs.function }}"
+            if [ -n "$INPUT" ]; then
+              FUNCS="$INPUT"
+            else
+              FUNCS="$ALL"
+            fi
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || [ -z "$BEFORE" ]; then
+              FUNCS="$ALL"
+            else
+              CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}" -- 'supabase/functions/' || echo "")
+              SHARED_HITS=$(echo "$CHANGED" | grep -c '^supabase/functions/_shared/' || true)
+              if [ "${SHARED_HITS:-0}" -gt 0 ]; then
+                FUNCS="$ALL"
+              else
+                FUNCS=$(echo "$CHANGED" | awk -F'/' '/^supabase\/functions\/[^_]/{print $3}' | sort -u || true)
+              fi
+            fi
+          fi
+
+          echo "Functions to deploy:"
+          echo "$FUNCS"
+
+          {
+            echo 'list<<EOF'
+            echo "$FUNCS"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Deploy functions
+        if: steps.fns.outputs.list != ''
+        shell: bash
+        run: |
+          set -e
+          FAILED=""
+          while IFS= read -r fn; do
+            [ -z "$fn" ] && continue
+            [ ! -d "supabase/functions/$fn" ] && continue
+            echo "::group::Deploying $fn"
+            if supabase functions deploy "$fn" --project-ref "$PROJECT_REF"; then
+              echo "OK: $fn"
+            else
+              echo "FAIL: $fn"
+              FAILED="$FAILED $fn"
+            fi
+            echo "::endgroup::"
+          done <<< "${{ steps.fns.outputs.list }}"
+
+          if [ -n "$FAILED" ]; then
+            echo "::error::Deploy failed for:$FAILED"
+            exit 1
+          fi
