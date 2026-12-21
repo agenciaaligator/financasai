@@ -77,7 +77,7 @@ jobs:
             [ -z "$fn" ] && continue
             [ ! -d "supabase/functions/$fn" ] && continue
             echo "::group::Deploying $fn"
-            if supabase functions deploy "$fn" --project-ref "$PROJECT_REF"; then
+            if supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --yes; then
               echo "OK: $fn"
             else
               echo "FAIL: $fn"
