@@ -44,10 +44,16 @@ export function useTransactions() {
   const { organization_id, canViewOthers, loading: permsLoading } = useOrganizationPermissions();
   const { t } = useTranslation();
 
-  const fetchTransactions = async () => {
+  const fetchTransactions = async (opts?: { silent?: boolean }) => {
     if (!user) return;
-    
-    setLoading(true);
+
+    // Em refetch "silent" (volta de foco, evento force-refetch), nao ativa o
+    // loading pra nao esconder os dados ja renderizados — o dashboard mostra
+    // spinner fullscreen enquanto loading === true e isso fazia parecer que
+    // a tela recarregava do zero sempre que o usuario voltava a aba.
+    if (!opts?.silent) {
+      setLoading(true);
+    }
 
     try {
       {
@@ -268,15 +274,15 @@ export function useTransactions() {
     fetchTransactions();
     fetchCategories();
 
-    // Refetch on focus
+    // Refetch on focus — silent pra nao esconder a tela com spinner
     const handleFocus = () => {
       if (!document.hidden) {
-        fetchTransactions();
+        fetchTransactions({ silent: true });
       }
     };
 
     const handleForceRefetch = () => {
-      fetchTransactions();
+      fetchTransactions({ silent: true });
       fetchCategories();
     };
 
