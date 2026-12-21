@@ -43,38 +43,43 @@ function versionPlugin(): Plugin {
             // Verificar versão local vs inline
             const storedVersion = localStorage.getItem('app_version');
             
-            if (storedVersion && storedVersion !== DEPLOYED_VERSION) {
-              console.log('[VERSION INLINE] Diferença detectada! Stored:', storedVersion, 'Build:', DEPLOYED_VERSION);
-              
-              // Limpar TUDO imediatamente
+            // Preserva tokens de auth antes de qualquer clear — senao Ctrl+F5
+            // apos deploy desloga o usuario junto com o cache velho.
+            function preserveAuthAndClear() {
+              const auth = {};
+              for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (k && k.indexOf('sb-') === 0) auth[k] = localStorage.getItem(k);
+              }
               localStorage.clear();
               sessionStorage.clear();
-              
+              for (var k2 in auth) localStorage.setItem(k2, auth[k2]);
               if ('caches' in window) {
-                caches.keys().then(names => names.forEach(n => caches.delete(n)));
+                caches.keys().then(function(names) { names.forEach(function(n) { caches.delete(n); }); });
               }
-              
+            }
+
+            if (storedVersion && storedVersion !== DEPLOYED_VERSION) {
+              console.log('[VERSION INLINE] Diferença detectada! Stored:', storedVersion, 'Build:', DEPLOYED_VERSION);
+
+              preserveAuthAndClear();
+
               // Salvar nova versão
               localStorage.setItem('app_version', DEPLOYED_VERSION);
-              
+
               // Hard reload com query string
               window.location.replace('/?v=' + DEPLOYED_VERSION);
               return;
             }
-            
+
             // Se versões locais coincidem, fazer verificação remota em background
             if (storedVersion === DEPLOYED_VERSION) {
               checkRemoteVersion().then(remoteVersion => {
                 if (remoteVersion && remoteVersion !== storedVersion) {
                   console.log('[VERSION INLINE] Versão remota diferente! Remote:', remoteVersion, 'Local:', storedVersion);
-                  
-                  localStorage.clear();
-                  sessionStorage.clear();
-                  
-                  if ('caches' in window) {
-                    caches.keys().then(names => names.forEach(n => caches.delete(n)));
-                  }
-                  
+
+                  preserveAuthAndClear();
+
                   localStorage.setItem('app_version', remoteVersion);
                   window.location.replace('/?v=' + remoteVersion);
                 }

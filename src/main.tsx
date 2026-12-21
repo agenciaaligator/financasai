@@ -81,18 +81,32 @@ async function clearAllAndReload(newVersion: string) {
   const recoveryFlag = sessionStorage.getItem('supabase_recovery');
   const recoveryHash = sessionStorage.getItem('supabase_recovery_hash');
   const recoveryPath = sessionStorage.getItem('supabase_recovery_path');
-  
+
+  // Preservar tokens de autenticacao do Supabase: sem isso, qualquer Ctrl+F5
+  // apos um deploy nos deslogava o usuario, porque o version check diverge
+  // depois de cada build novo.
+  const authTokens: Record<string, string> = {};
+  for (const k of Object.keys(localStorage)) {
+    if (k.startsWith('sb-')) {
+      const v = localStorage.getItem(k);
+      if (v !== null) authTokens[k] = v;
+    }
+  }
+
   try {
     // Limpar storage
     localStorage.clear();
     sessionStorage.clear();
-    
+
     // Restaurar flags de recovery se existiam
     if (recoveryFlag) {
       sessionStorage.setItem('supabase_recovery', recoveryFlag);
       sessionStorage.setItem('supabase_recovery_hash', recoveryHash || '');
       sessionStorage.setItem('supabase_recovery_path', recoveryPath || '/reset-password');
     }
+
+    // Restaurar tokens de auth
+    for (const [k, v] of Object.entries(authTokens)) localStorage.setItem(k, v);
     
     // Limpar Cache API
     if ('caches' in window) {
