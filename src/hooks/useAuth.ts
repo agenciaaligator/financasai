@@ -12,20 +12,33 @@ export function useAuth() {
 
 
   useEffect(() => {
+    // Evita re-render quando Supabase renova o token (TOKEN_REFRESHED) — o
+    // user.id continua o mesmo, mas a REFERENCIA do objeto muda, o que
+    // dispararia refetch em cascata em todos os hooks que dependem de [user]
+    // (useOrganizationPermissions, useSubscriptionStatus, useTransactions...),
+    // fazendo a tela piscar spinner toda vez que a aba voltava ao foco.
+    const applySession = (newSession: Session | null) => {
+      setSession(prev => {
+        const sameUser = (prev?.user?.id ?? null) === (newSession?.user?.id ?? null);
+        return sameUser ? prev : newSession;
+      });
+      setUser(prev => {
+        const sameId = (prev?.id ?? null) === (newSession?.user?.id ?? null);
+        return sameId ? prev : (newSession?.user ?? null);
+      });
+      setLoading(false);
+    };
+
     // Set up auth state listener
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        setLoading(false);
+      (_event, session) => {
+        applySession(session);
       }
     );
 
     // Check for existing session
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
+      applySession(session);
     });
 
     return () => subscription.unsubscribe();
