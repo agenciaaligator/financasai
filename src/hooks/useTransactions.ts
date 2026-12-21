@@ -153,9 +153,25 @@ export function useTransactions() {
         description: error.message,
         variant: "destructive"
       });
-    } else {
-      setCategories((data as Category[]) || []);
+      return;
     }
+
+    // Dedup por (type, name): o seed rodou 2x no histórico, então vêm linhas
+    // repetidas. Preferir a que tem organization_id sobre a global, senão a mais antiga.
+    const rows = (data as Category[]) || [];
+    const byKey = new Map<string, Category>();
+    for (const row of rows) {
+      const key = `${row.type}::${row.name.trim().toLowerCase()}`;
+      const prev = byKey.get(key);
+      if (!prev) {
+        byKey.set(key, row);
+        continue;
+      }
+      const prevHasOrg = Boolean((prev as any).organization_id);
+      const rowHasOrg = Boolean((row as any).organization_id);
+      if (rowHasOrg && !prevHasOrg) byKey.set(key, row);
+    }
+    setCategories(Array.from(byKey.values()));
   };
 
   const addTransaction = async (transaction: Omit<Transaction, 'id' | 'created_at' | 'categories' | 'user_id' | 'organization_id' | 'profiles'>) => {

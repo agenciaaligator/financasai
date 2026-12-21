@@ -1206,48 +1206,10 @@ const handler = async (req: Request): Promise<Response> => {
           })
         });
 
-        const timeoutPromise = new Promise<never>((_, reject) => 
-          setTimeout(() => reject(new Error('AGENT_TIMEOUT')), 28000)
-        );
-
-        let agentResponse;
-        try {
-          agentResponse = await Promise.race([agentPromise, timeoutPromise]);
-        } catch (error) {
-          if (error instanceof Error && error.message === 'AGENT_TIMEOUT') {
-            console.error('⏱️ [AGENT_TIMEOUT] Agent timeout (28s) - sending fallback message');
-            
-            // ✅ Mensagem de fallback mais genérica (não assumir transação)
-            if (whatsappAccessToken && whatsappPhoneNumberId) {
-              await fetch(`https://graph.facebook.com/v21.0/${whatsappPhoneNumberId}/messages`, {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${whatsappAccessToken}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  messaging_product: 'whatsapp',
-                  to: from,
-                  type: 'text',
-                  text: { 
-                    body: '⏱️ *Estamos processando sua solicitação...*\n\n' +
-                          'Por favor, aguarde alguns instantes ou tente novamente.\n\n' +
-                          'Digite *"ajuda"* para ver comandos disponíveis.' 
-                  }
-                })
-              });
-            }
-            
-            return new Response(JSON.stringify({ 
-              success: true, 
-              timeout: true 
-            }), {
-              status: 200,
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-            });
-          }
-          throw error;
-        }
+        // Sem timeout artificial: com dedupe persistente (whatsapp_processed_messages),
+        // uma retransmissão do Meta é travada no banco, então deixar o agent terminar
+        // e mandar a confirmação real é melhor que a mensagem "Estamos processando".
+        const agentResponse = await agentPromise;
 
         if (!agentResponse.ok) {
           const errorText = await agentResponse.text();
