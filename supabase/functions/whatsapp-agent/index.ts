@@ -1075,6 +1075,12 @@ class TransactionParser {
       .replace(/\br\$\s*/gi, '') // Remove "R$"
       .replace(/\breais?\b/gi, '') // Remove "reais" ou "real"
       .trim();
+
+    // Junta valor e centavos separados por espaço: "120 00 de gasolina" → "120,00 de gasolina".
+    // Whisper transcreve "cento e vinte reais e zero centavos" como "120 00", e alguns usuários
+    // digitam sem vírgula. Só junta quando os 2 dígitos vêm seguidos de preposição,
+    // pra não confundir com "120 2 pizzas".
+    workingText = workingText.replace(/\b(\d+)\s+(\d{2})\s+(?=de|da|do|em|no|na)\b/gi, '$1,$2 ');
     
     console.log('🔵 Parser: Working text after sanitization:', { 
       original: text, 
