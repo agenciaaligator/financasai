@@ -291,9 +291,9 @@ const authRateLimit = new Map<string, { count: number; windowStart: number }>();
 const AUTH_RATE_LIMIT_WINDOW = 60 * 60 * 1000; // 1 hour
 const MAX_AUTH_ATTEMPTS_PER_HOUR = 3;
 
-// Message deduplication at agent level (defense in depth)
-const processedMessages = new Map<string, number>();
-const AGENT_DEDUPE_WINDOW = 10 * 60 * 1000; // 10 minutes
+// Dedupe agora é persistente no banco (tabela whatsapp_processed_messages,
+// PRIMARY KEY em message_id). O Map em memória não cobre cold start de edge
+// function — causa raiz das 3 transações duplicadas em 20/12/2026.
 
 interface WhatsAppMessage {
   from: string;
@@ -423,6 +423,26 @@ const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
     persistSession: false
   }
 });
+
+/**
+ * Trava idempotência no banco (UNIQUE em whatsapp_processed_messages.message_id).
+ * Retorna 'new' pra processar, 'duplicate' pra ignorar, 'error' quando o banco
+ * falhou (nesse caso o fluxo segue pra não derrubar mensagens legítimas).
+ */
+async function markMessageProcessed(messageId: string): Promise<'new' | 'duplicate' | 'error'> {
+  try {
+    const { error } = await supabase
+      .from('whatsapp_processed_messages')
+      .insert({ message_id: messageId });
+    if (!error) return 'new';
+    if ((error as any).code === '23505') return 'duplicate';
+    console.error('[DEDUPE] Insert failed, proceeding anyway:', error);
+    return 'error';
+  } catch (e) {
+    console.error('[DEDUPE] Unexpected error, proceeding anyway:', (e as Error).message);
+    return 'error';
+  }
+}
 
 // ============================================================
 // Sincroniza um commitment com o Google Calendar (push)
@@ -7832,21 +7852,16 @@ serve(async (req) => {
       }
     }
     
-    // Idempotency check: skip if this message_id was already processed
+    // Idempotência persistente (defesa em profundidade: o webhook já checa,
+    // mas se outra rota chamar o agent com o mesmo wamid, aqui trava também).
     const msgId = message?.id;
     if (msgId && msgId !== 'unknown') {
-      const now = Date.now();
-      const lastSeen = processedMessages.get(msgId);
-      if (lastSeen && (now - lastSeen < AGENT_DEDUPE_WINDOW)) {
+      const dedupe = await markMessageProcessed(msgId);
+      if (dedupe === 'duplicate') {
         console.log(`🚫 [AGENT] Duplicate message_id ignored: ${msgId.substring(0, 10)}***`);
         return new Response(JSON.stringify({ success: true, response: 'duplicate_ignored' }), {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
-      }
-      processedMessages.set(msgId, now);
-      // Cleanup old entries
-      for (const [id, ts] of processedMessages.entries()) {
-        if (now - ts > AGENT_DEDUPE_WINDOW) processedMessages.delete(id);
       }
     }
 

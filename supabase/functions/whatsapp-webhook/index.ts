@@ -12,9 +12,9 @@ const rateLimitStore = new Map<string, { count: number; windowStart: number }>()
 const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
 const MAX_REQUESTS_PER_WINDOW = 10;
 
-// Message deduplication storage
-const messageIdStore = new Map<string, number>();
-const DEDUPE_WINDOW = 15 * 60 * 1000; // 15 minutes - para cobrir delays do WhatsApp
+// Dedupe agora é persistente no banco (tabela whatsapp_processed_messages).
+// Map em memória não cobre cold start de edge function, que foi a causa raiz
+// das 3 transações duplicadas em 20/12/2026.
 
 interface WhatsAppMessage {
   from: string;
@@ -46,6 +46,27 @@ const whatsappPhoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID');
 const whatsappBusinessAccountId = Deno.env.get('WHATSAPP_BUSINESS_ACCOUNT_ID');
 
 const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+/**
+ * Trava idempotência no banco (UNIQUE em whatsapp_processed_messages.message_id).
+ * Retorna 'new' pra processar, 'duplicate' pra ignorar (Meta retransmitiu),
+ * 'error' quando o banco falhou — nesse caso o fluxo segue pra não derrubar
+ * mensagens legítimas; a UNIQUE constraint ainda protege o insert final.
+ */
+async function markMessageProcessed(messageId: string): Promise<'new' | 'duplicate' | 'error'> {
+  try {
+    const { error } = await supabase
+      .from('whatsapp_processed_messages')
+      .insert({ message_id: messageId });
+    if (!error) return 'new';
+    if ((error as any).code === '23505') return 'duplicate';
+    console.error('[DEDUPE] Insert failed, proceeding anyway:', error);
+    return 'error';
+  } catch (e) {
+    console.error('[DEDUPE] Unexpected error, proceeding anyway:', (e as Error).message);
+    return 'error';
+  }
+}
 
 // Função helper para enviar mensagens via WhatsApp
 async function sendWhatsAppMessage(to: string, message: string): Promise<void> {
@@ -630,7 +651,21 @@ const handler = async (req: Request): Promise<Response> => {
       whatsappMessage = message; // ✅ Atribuir aqui
       from = message.from;
       messageId = message.id;
-      
+
+      // Idempotência persistente: ANTES de transcrever ou chamar o agent.
+      // Meta retransmite o webhook se não receber 200 em ~20s; sem este check
+      // cada retransmissão gastava uma transcrição e abria caminho pra duplicar transações.
+      if (messageId) {
+        const dedupe = await markMessageProcessed(messageId);
+        if (dedupe === 'duplicate') {
+          console.log(`🚫 [WEBHOOK] Duplicate wamid ignored: ${messageId.substring(0, 10)}***`);
+          return new Response(JSON.stringify({ success: true, skipped: true, reason: 'duplicate' }), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+      }
+
       // Detectar tipo de mensagem e processar áudio se necessário
       if (message.type === 'audio' && message.audio?.id) {
         console.log(`🎙️ [${messageId?.substring(0,10)}] Audio detected, checking session state...`);
@@ -1005,36 +1040,7 @@ const handler = async (req: Request): Promise<Response> => {
       });
     }
 
-    // Message deduplication
-    if (messageId) {
-      const now = Date.now();
-      const lastSeen = messageIdStore.get(messageId);
-      
-      if (lastSeen && (now - lastSeen < DEDUPE_WINDOW)) {
-        const secondsAgo = Math.round((now - lastSeen) / 1000);
-        console.log('🚫 Duplicate message detected and ignored', {
-          messageId: messageId?.substring(0, 10) + '***',
-          lastSeenSecondsAgo: secondsAgo,
-          dedupeWindowMinutes: DEDUPE_WINDOW / 60000
-        });
-        return new Response(JSON.stringify({ 
-          success: true, 
-          skipped: true,
-          reason: 'deduplicated'
-        }), {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        });
-      }
-      
-      messageIdStore.set(messageId, now);
-      
-      for (const [id, timestamp] of messageIdStore.entries()) {
-        if (now - timestamp > DEDUPE_WINDOW) {
-          messageIdStore.delete(id);
-        }
-      }
-    }
+    // Dedupe já foi feito antes da transcrição (markMessageProcessed) — ver linha ~654.
 
     // Processar mensagem oficial do WhatsApp
     if (from && text !== undefined) {
