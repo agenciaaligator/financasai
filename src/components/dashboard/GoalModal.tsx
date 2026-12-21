@@ -57,7 +57,7 @@ export function GoalModal({ open, onClose, onSave, categories, existingGoalCateg
         <div className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label>{t('goals.category', 'Categoria')}</Label>
-            <Select value={categoryId} onValueChange={setCategoryId} disabled={!!editingGoal}>
+            <Select value={categoryId} onValueChange={setCategoryId}>
               <SelectTrigger>
                 <SelectValue placeholder={t('goals.selectCategory', 'Selecione uma categoria')} />
               </SelectTrigger>
