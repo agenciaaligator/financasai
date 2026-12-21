@@ -67,6 +67,10 @@ Deno.serve(async (req) => {
     url.searchParams.set("singleEvents", "true");
     url.searchParams.set("orderBy", "startTime");
     url.searchParams.set("maxResults", "250");
+    // Sem showDeleted, o Google nao retorna cancelados e o branch
+    // `ev.status === "cancelled"` abaixo nunca executa — delete no Google
+    // nao propagava pro app.
+    url.searchParams.set("showDeleted", "true");
 
     const res = await fetch(url.toString(), {
       headers: { Authorization: `Bearer ${accessToken}` },
