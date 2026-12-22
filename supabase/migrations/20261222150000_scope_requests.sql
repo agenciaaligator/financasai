@@ -29,6 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_scope_requests_type_created
 ALTER TABLE public.scope_requests ENABLE ROW LEVEL SECURITY;
 
 -- Usuario ve apenas os proprios pedidos
+DROP POLICY IF EXISTS "Users read own scope_requests" ON public.scope_requests;
 CREATE POLICY "Users read own scope_requests"
   ON public.scope_requests
   FOR SELECT
