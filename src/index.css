@@ -148,13 +148,33 @@
     caret-color: hsl(var(--foreground));
   }
 
-  /* Autofill em superfícies escuras (Register/Reset) */
+  /* Autofill em superfícies escuras (Register/Reset)
+     IMPORTANTE: usar cor SÓLIDA no box-shadow (não rgba com alpha), senão
+     no mobile o highlight amarelo/branco do browser atravessa e deixa texto
+     branco ilegível sobre fundo claro. Usamos verde escuro próximo do gradient. */
   .auth-dark input:-webkit-autofill,
   .auth-dark input:-webkit-autofill:hover,
-  .auth-dark input:-webkit-autofill:focus {
+  .auth-dark input:-webkit-autofill:focus,
+  .auth-dark input:-webkit-autofill:active {
     -webkit-text-fill-color: white !important;
-    -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.10) inset !important;
-    caret-color: white;
+    -webkit-box-shadow: 0 0 0 1000px hsl(161, 35%, 20%) inset !important;
+    box-shadow: 0 0 0 1000px hsl(161, 35%, 20%) inset !important;
+    caret-color: white !important;
+    transition: background-color 9999s ease-in-out 0s !important;
+  }
+
+  /* Previne zoom automático do iOS em inputs quando font-size < 16px */
+  @supports (-webkit-touch-callout: none) {
+    input[type="text"],
+    input[type="email"],
+    input[type="password"],
+    input[type="tel"],
+    input[type="number"],
+    input[type="search"],
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 }
 

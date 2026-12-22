@@ -425,6 +425,7 @@ export default function Register() {
                   placeholder={t("register.namePlaceholder")}
                   required
                   disabled={loading}
+                  autoComplete="name"
                   className="!bg-white/10 !text-white border-white/20 placeholder:text-white/40 focus-visible:!bg-white/15"
                 />
               </div>
@@ -439,6 +440,9 @@ export default function Register() {
                   placeholder={t("register.emailPlaceholder")}
                   required
                   disabled={loading}
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   className="!bg-white/10 !text-white border-white/20 placeholder:text-white/40 focus-visible:!bg-white/15"
                 />
               </div>
@@ -454,6 +458,7 @@ export default function Register() {
                   required
                   minLength={8}
                   disabled={loading}
+                  autoComplete="new-password"
                   className="!bg-white/10 !text-white border-white/20 placeholder:text-white/40 focus-visible:!bg-white/15"
                 />
               </div>
