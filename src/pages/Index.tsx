@@ -136,16 +136,17 @@ const LandingPage = () => {
               </SheetTrigger>
               <SheetContent side="right" className="glass-card">
                 <nav className="flex flex-col gap-4 mt-8">
-                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('home'), 300); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.home', 'Home')}</button>
-                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('como-funciona'), 300); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.howItWorks')}</button>
-                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('planos'), 300); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.plans')}</button>
-                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('contato'), 300); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.contact')}</button>
+                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('home'), 400); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.home', 'Home')}</button>
+                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('como-funciona'), 400); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.howItWorks')}</button>
+                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('planos'), 400); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.plans')}</button>
+                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('faq'), 400); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.faq', 'Dúvidas')}</button>
+                  <button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('contato'), 400); }} className="text-lg font-medium hover:text-primary transition-colors text-left">{t('landing.nav.contact')}</button>
                   <div className="flex flex-col gap-3 mt-6 pt-6 border-t border-border">
                     <LanguageFlagSelector inline onSelect={() => setSheetOpen(false)} />
                     <Button variant="outline" onClick={() => { setShowLogin(true); setSheetOpen(false); }} className="w-full rounded-full">
                       {t('auth.login')}
                     </Button>
-                    <Button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('planos'), 300); }} className="btn-mel w-full rounded-full font-bold border-0 hover:text-primary">
+                    <Button onClick={() => { setSheetOpen(false); setTimeout(() => scrollToSection('planos'), 400); }} className="btn-mel w-full rounded-full font-bold border-0 hover:text-primary">
                       {t('landing.hero.viewPlans')}
                     </Button>
                   </div>

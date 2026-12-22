@@ -193,32 +193,32 @@ export function AdminPanel() {
         </TabsContent>
 
         <TabsContent value="users" className="space-y-4">
-          <div className="overflow-x-auto -mx-4 sm:mx-0">
-            <div className="min-w-[720px] px-4 sm:px-0 sm:min-w-0">
+          <div className="overflow-x-auto">
+            <div className="min-w-[720px] sm:min-w-0">
               <UsersManagement />
             </div>
           </div>
         </TabsContent>
 
         <TabsContent value="subscriptions" className="space-y-4">
-          <div className="overflow-x-auto -mx-4 sm:mx-0">
-            <div className="min-w-[720px] px-4 sm:px-0 sm:min-w-0">
+          <div className="overflow-x-auto">
+            <div className="min-w-[720px] sm:min-w-0">
               <SubscriptionsManagement />
             </div>
           </div>
         </TabsContent>
 
         <TabsContent value="whatsapp-usage" className="space-y-4">
-          <div className="overflow-x-auto -mx-4 sm:mx-0">
-            <div className="min-w-[720px] px-4 sm:px-0 sm:min-w-0">
+          <div className="overflow-x-auto">
+            <div className="min-w-[720px] sm:min-w-0">
               <WhatsAppUsageManagement />
             </div>
           </div>
         </TabsContent>
 
         <TabsContent value="affiliates" className="space-y-4">
-          <div className="overflow-x-auto -mx-4 sm:mx-0">
-            <div className="min-w-[720px] px-4 sm:px-0 sm:min-w-0">
+          <div className="overflow-x-auto">
+            <div className="min-w-[720px] sm:min-w-0">
               <AffiliatesManagement />
             </div>
           </div>

@@ -37,9 +37,20 @@ export default function PixPayment() {
   const { t } = useTranslation();
 
   const location = useLocation();
-  const pendingSignup = (location.state ?? null) as
-    | { userId: string; email: string; referralCode: string | null }
-    | null;
+  // Primeiro location.state (navegacao direta de /register); se refresh,
+  // location.state sera null — cair no fallback de sessionStorage.
+  const pendingSignup = (() => {
+    const fromState = (location.state ?? null) as
+      | { userId: string; email: string; referralCode: string | null }
+      | null;
+    if (fromState?.userId) return fromState;
+    try {
+      const raw = sessionStorage.getItem("pendingPixSignup");
+      return raw ? (JSON.parse(raw) as { userId: string; email: string; referralCode: string | null }) : null;
+    } catch {
+      return null;
+    }
+  })();
 
   const cycleParam = searchParams.get("cycle");
   const cycle: "monthly" | "yearly" =
@@ -152,6 +163,7 @@ export default function PixPayment() {
       if (data.status === "approved") {
         stopPolling();
         clearReferralCode();
+        try { sessionStorage.removeItem("pendingPixSignup"); } catch {}
         setStage("approved");
         window.setTimeout(() => navigate("/boas-vindas", { replace: true }), 2500);
       } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(data.status)) {

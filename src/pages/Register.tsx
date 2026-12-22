@@ -98,6 +98,7 @@ export default function Register() {
     if (!name.trim() || !email.trim() || !password.trim()) return;
 
     const normalizedEmail = email.toLowerCase().trim();
+    const locale = i18n.language;
 
     if (!isValidEmail(normalizedEmail)) {
       toast({
@@ -241,19 +242,24 @@ export default function Register() {
 
       // 3. Create checkout (with timeout) — Stripe or Pix
       setFlow("preparing");
-      const locale = i18n.language;
 
       if (usePix) {
         setFlow("redirecting");
         // Signup may not yield a session yet (email confirmation); the Pix page
         // falls back to these credentials, which the Edge Functions re-validate.
-        navigate(`/pagamento-pix?cycle=${plan}`, {
-          state: {
-            userId: signUpData.user.id,
-            email: normalizedEmail,
-            referralCode: referralCode || null,
-          },
-        });
+        // Persistimos em sessionStorage pra que um refresh na tela do Pix
+        // nao perca os dados e mande o user de volta pra /choose-plan.
+        const pendingPixSignup = {
+          userId: signUpData.user.id,
+          email: normalizedEmail,
+          referralCode: referralCode || null,
+        };
+        try {
+          sessionStorage.setItem("pendingPixSignup", JSON.stringify(pendingPixSignup));
+        } catch {
+          // ignore storage errors (privacy mode etc)
+        }
+        navigate(`/pagamento-pix?cycle=${plan}`, { state: pendingPixSignup });
         return;
       }
 

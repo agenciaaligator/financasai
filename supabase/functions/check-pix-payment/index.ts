@@ -96,9 +96,13 @@ Deno.serve(async (req) => {
 
       if (!alreadyActive) {
         logStep("Subscription not active yet, replaying webhook");
+        const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
         await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/mercadopago-webhook`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${serviceRoleKey}`,
+          },
           body: JSON.stringify({ type: "payment", data: { id: String(paymentId) } }),
         });
       }
