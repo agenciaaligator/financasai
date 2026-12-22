@@ -2954,25 +2954,27 @@ class WhatsAppAgent {
               categoryResolution = 'existing_semantic';
               console.log(`🏷️ Categoria por match semantico: ${match.category_name}`);
             } else {
-              // 3) CRIAR nova categoria com o nome dado pelo user
+              // 3) CRIAR nova categoria com o nome dado pelo user.
+              // ATENCAO: nao setar is_default — essa coluna nao existe na
+              // tabela categories. Confirmado via erro
+              // 'column "is_default" does not exist' em query do painel.
               const { data: created, error: createErr } = await supabase
                 .from('categories')
                 .insert({
                   user_id: session.user_id!,
                   name: category,
                   type: txType,
-                  is_default: false,
                 })
                 .select('id')
                 .single();
 
               if (createErr) {
-                console.warn('Falha ao criar categoria nova (segue com match padrao):', createErr);
+                console.error(`❌ Falha ao criar categoria nova "${category}":`, createErr);
               } else if (created?.id) {
                 resolvedCategoryId = created.id;
                 resolvedCategoryName = category;
                 categoryResolution = 'created_new';
-                console.log(`✨ Nova categoria criada pelo WhatsApp: ${category}`);
+                console.log(`✨ Nova categoria criada pelo WhatsApp: ${category} (${created.id})`);
               }
             }
           }
