@@ -363,15 +363,19 @@ serve(async (req) => {
       const subscription = event.data.object as Stripe.Subscription;
       logStep("Processing subscription update", { subscriptionId: subscription.id, status: subscription.status });
 
+      const isEffectivelyActive =
+        subscription.status === 'active' || subscription.status === 'trialing';
+      const normalizedStatus = isEffectivelyActive ? 'active' : subscription.status;
+
       const { error } = await supabaseAdmin
         .from('user_subscriptions')
         .update({
-          status: subscription.status === 'active' || subscription.status === 'trialing' ? 'active' : subscription.status,
-          current_period_start: subscription.current_period_start 
-            ? new Date(subscription.current_period_start * 1000).toISOString() 
+          status: normalizedStatus,
+          current_period_start: subscription.current_period_start
+            ? new Date(subscription.current_period_start * 1000).toISOString()
             : new Date().toISOString(),
-          current_period_end: subscription.current_period_end 
-            ? new Date(subscription.current_period_end * 1000).toISOString() 
+          current_period_end: subscription.current_period_end
+            ? new Date(subscription.current_period_end * 1000).toISOString()
             : null,
           cancel_at_period_end: subscription.cancel_at_period_end,
         })
@@ -379,6 +383,81 @@ serve(async (req) => {
 
       if (error) logStep("Error updating subscription", { error: error.message });
       else logStep("Subscription updated successfully");
+
+      // ========== ROLE SYNC (quando status muda pra algo nao-ativo) ==========
+      // Se o Stripe mandou incomplete_expired, unpaid, canceled, past_due etc,
+      // precisamos baixar o role pra 'free' (antes o deleted era o unico que
+      // fazia isso — e tem casos que nunca chega o .deleted, so o .updated).
+      // Master/admin continuam protegidos; past_due respeita o grace period
+      // (3 dias) ja implementado no front/agent, entao mantemos premium ate
+      // o periodo expirar via check periodico — aqui so tratamos unpaid/
+      // incomplete_expired/canceled como downgrade imediato.
+      const downgradeStatuses = ['canceled', 'cancelled', 'unpaid', 'incomplete_expired'];
+      if (!isEffectivelyActive && downgradeStatuses.includes(subscription.status)) {
+        logStep('Subscription status indicates revocation, syncing role', { status: subscription.status });
+
+        const { data: sub } = await supabaseAdmin
+          .from('user_subscriptions')
+          .select('user_id')
+          .eq('stripe_subscription_id', subscription.id)
+          .maybeSingle();
+
+        if (sub?.user_id) {
+          const { data: isMaster } = await supabaseAdmin
+            .from('master_users')
+            .select('user_id')
+            .eq('user_id', sub.user_id)
+            .maybeSingle();
+
+          const { data: currentRole } = await supabaseAdmin
+            .from('user_roles')
+            .select('role')
+            .eq('user_id', sub.user_id)
+            .maybeSingle();
+
+          if (!isMaster && currentRole?.role !== 'admin') {
+            await supabaseAdmin
+              .from('user_roles')
+              .update({ role: 'free' })
+              .eq('user_id', sub.user_id);
+            logStep('User role reverted to free via subscription.updated');
+          } else {
+            logStep('User is master/admin — role NOT changed');
+          }
+        }
+      }
+
+      // Caso oposto: usuario voltou pra active (ex: pagou unpaid). Promove
+      // de volta pra premium se nao for master/admin (idempotente).
+      if (isEffectivelyActive) {
+        const { data: sub } = await supabaseAdmin
+          .from('user_subscriptions')
+          .select('user_id')
+          .eq('stripe_subscription_id', subscription.id)
+          .maybeSingle();
+
+        if (sub?.user_id) {
+          const { data: isMaster } = await supabaseAdmin
+            .from('master_users')
+            .select('user_id')
+            .eq('user_id', sub.user_id)
+            .maybeSingle();
+
+          const { data: currentRole } = await supabaseAdmin
+            .from('user_roles')
+            .select('role')
+            .eq('user_id', sub.user_id)
+            .maybeSingle();
+
+          if (!isMaster && currentRole?.role !== 'admin' && currentRole?.role !== 'premium') {
+            await supabaseAdmin
+              .from('user_roles')
+              .update({ role: 'premium' })
+              .eq('user_id', sub.user_id);
+            logStep('User role restored to premium via subscription.updated');
+          }
+        }
+      }
 
       return new Response(JSON.stringify({ success: true }), {
         status: 200,
