@@ -93,7 +93,10 @@ async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): 
   // gemini-2.5-flash: deprecated, shutdown planejado 01/12/2026.
   // gemini-3.8-flash: marcado como "New" (sem label Stable).
   const model = opts.model ?? 'gemini-3.6-flash';
-  const timeout = opts.timeoutMs ?? 15000;
+  // Timeout default reduzido de 15s → 10s. Em 15s o usuario ja acha que travou;
+  // melhor falhar rapido e cair em template fixo. Chamadas pesadas (OCR de
+  // nota fiscal) passam timeoutMs maior explicitamente.
+  const timeout = opts.timeoutMs ?? 10000;
   const maxRetries = opts.retries ?? 1;
 
   // Separa system prompt do resto
@@ -128,7 +131,11 @@ async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): 
     contents,
     generationConfig: {
       temperature: opts.temperature ?? 0.2,
-      maxOutputTokens: opts.maxTokens ?? 1000,
+      // Default reduzido de 1000 → 400. Respostas que precisam de mais
+      // (OCR de nota fiscal, respostas personalizadas longas) passam
+      // maxTokens explicitamente. 400 cobre JSON de classificacao e
+      // intents/entidades sem estourar.
+      maxOutputTokens: opts.maxTokens ?? 400,
       // Desativa o modo "thinking" do gemini-2.5-flash. Com thinking ativado
       // (default), o modelo gasta tokens "pensando" antes de responder, o
       // que facilmente consome maxOutputTokens inteiro e deixa a resposta
@@ -1078,9 +1085,11 @@ class TransactionParser {
 
     // Junta valor e centavos separados por espaço: "120 00 de gasolina" → "120,00 de gasolina".
     // Whisper transcreve "cento e vinte reais e zero centavos" como "120 00", e alguns usuários
-    // digitam sem vírgula. Só junta quando os 2 dígitos vêm seguidos de preposição,
-    // pra não confundir com "120 2 pizzas".
-    workingText = workingText.replace(/\b(\d+)\s+(\d{2})\s+(?=de|da|do|em|no|na)\b/gi, '$1,$2 ');
+    // digitam sem vírgula. Só junta quando os 2 dígitos vêm seguidos de preposição
+    // OU quando estão no fim da string, pra não confundir com "120 2 pizzas".
+    workingText = workingText
+      .replace(/\b(\d+)\s+(\d{2})\s+(?=de|da|do|em|no|na)\b/gi, '$1,$2 ')
+      .replace(/\b(\d+)\s+(\d{2})\s*$/g, '$1,$2'); // fim de string: "gastei alimentacao r 30 00" → "30,00"
     
     console.log('🔵 Parser: Working text after sanitization:', { 
       original: text, 
@@ -2214,6 +2223,91 @@ class CategoryMatcher {
   }
 }
 
+/**
+ * Detecta pedidos que estão fora do escopo atual da Dona Wilma e responde
+ * educadamente, registrando o pedido em `scope_requests` pro roadmap.
+ *
+ * NÃO usa IA (é um regex-first guard rapido) — evita que o user caia em
+ * fluxos errados tipo "awaiting_commitment_time" quando pede "me avise
+ * quando gastar 5000".
+ */
+type OutOfScopeType =
+  | 'saldo_alvo'
+  | 'alerta_valor'
+  | 'transferencia'
+  | 'investimento'
+  | 'conta_compartilhada';
+
+class OutOfScopeDetector {
+  static detect(text: string): { type: OutOfScopeType } | null {
+    const t = text.toLowerCase();
+
+    // Saldo-alvo / cofre virtual
+    // "configura 5000 como saldo", "coloca 10 mil de saldo", "tenho 5000 pra gastar",
+    // "saldo inicial de 5000", "quero guardar 5000 como saldo"
+    const saldoAlvo =
+      /\b(saldo\s+(inicial|alvo|total|disponivel|dispon[íi]vel|m[áa]ximo|minimo|m[íi]nimo))\b/.test(t) ||
+      /\b(configur\w*|defin\w*|coloc\w*|guard\w*|armazen\w*)\s+(r\$\s*)?(\d[\d\.,]*|mil|\w+\s+mil)\s+(como|de|no)\s+saldo\b/.test(t) ||
+      /\btenho\s+(r\$\s*)?(\d[\d\.,]*|mil|\w+\s+mil)\s+(pra|para)\s+gastar\b/.test(t);
+    if (saldoAlvo) return { type: 'saldo_alvo' };
+
+    // Alerta por valor (meta orçamentária pedida por voz)
+    // "me avise quando gastar 5000", "quando chegar em 5000 me avisa",
+    // "limite de 5000", "teto de 5000", "não quero passar de 5000"
+    const alertaValor =
+      /\b(me\s+)?avis[aeo]\w*\s+(quando|se|caso)\s+(eu\s+)?(gast\w*|chegar|passar|atingir)\b/.test(t) ||
+      /\b(quando|se)\s+(eu\s+)?(gast\w*|chegar|passar|atingir)\b.*\b(me\s+)?avis\w*\b/.test(t) ||
+      /\b(limite|teto|meta|al[eé]rt\w*)\s+(de\s+|em\s+)?(r\$\s*)?(\d[\d\.,]*|mil)\b/.test(t) ||
+      /\bn[aã]o\s+(quero|posso|pode|deixe)\s+(eu\s+)?(gast\w*|passar)\b/.test(t) ||
+      /\b(avisa|avise)\s+(quando|se)\s+(eu\s+)?.{0,40}(gast\w*|chegar|passar)/i.test(t);
+    if (alertaValor) return { type: 'alerta_valor' };
+
+    // Transferência / pagamento de boleto
+    const transferencia =
+      /\b(transfer[ei]r?|enviar\s+dinheiro|mandar\s+dinheiro|pagar\s+(boleto|conta\s+de))\b/.test(t) ||
+      /\b(fazer\s+um\s+pix|realizar\s+pix|mandar\s+pix)\b/.test(t);
+    if (transferencia) return { type: 'transferencia' };
+
+    // Investimento
+    const investimento =
+      /\b(investir|aplicar|comprar\s+a[cç][oõ]es?|vender\s+a[cç][oõ]es?|tesouro\s+direto|cdb|cdi|fii|etf|cripto|bitcoin|dolar|d[óo]lar)\b/.test(t);
+    if (investimento) return { type: 'investimento' };
+
+    // Conta compartilhada / múltiplos usuários
+    const contaCompartilhada =
+      /\b(adicionar?\s+(meu|minha|outro)|conta\s+(compartilh|conjunt|famili)|dividir?\s+com|incluir?\s+(meu|minha)\s+(marido|esposa|filho|filha|m[ãa]e|pai))\b/.test(t);
+    if (contaCompartilhada) return { type: 'conta_compartilhada' };
+
+    return null;
+  }
+
+  static buildResponse(type: OutOfScopeType): string {
+    const intro: Record<OutOfScopeType, string> = {
+      saldo_alvo:
+        '🙏 Entendi, mas ainda não dá pra *armazenar um saldo-alvo* comigo (tipo "tenho R$ 5.000 e me avisa quando chegar perto").',
+      alerta_valor:
+        '🙏 Entendi o que você quer, mas ainda não dá pra *configurar um alerta por valor específico* por mensagem comigo.',
+      transferencia:
+        '🙏 Essa não é uma função que eu tenho — eu não faço *transferências nem pago contas*. Pra isso você usa o app do seu banco.',
+      investimento:
+        '🙏 Essa não é uma função que eu tenho — eu não cuido de *investimentos*. Pra isso você usa a corretora ou o app do seu banco.',
+      conta_compartilhada:
+        '🙏 Ainda não dá pra ter *mais de uma pessoa na mesma conta*. Cada WhatsApp tem a própria Dona Wilma.',
+    };
+
+    const fallback =
+      `\n\nAnotei o seu pedido pra passar pro time técnico — pode virar funcionalidade futura! 💛\n\n` +
+      `*Enquanto isso, aqui comigo você pode:*\n` +
+      `• Registrar gastos e receitas (por texto, voz ou foto do comprovante)\n` +
+      `• Perguntar "quanto gastei esse mês?" ou "quanto gastei em mercado?"\n` +
+      `• Ver seu saldo do mês\n` +
+      `• Pedir relatórios: "resumo da semana", "lista das minhas despesas"\n\n` +
+      `No painel https://donawilma.com.br você define metas por categoria — quando ultrapassar, eu te aviso aqui no WhatsApp automaticamente.`;
+
+    return intro[type] + fallback;
+  }
+}
+
 class WhatsAppAgent {
   /**
    * Normaliza comandos removendo acentos, pontuação e espaços extras
@@ -2295,7 +2389,36 @@ class WhatsAppAgent {
         sessionData
       };
     }
-    
+
+    // 🛡️ SCOPE GUARD: detecta pedidos fora do escopo (saldo-alvo, alerta por valor,
+    // transferência, investimento, conta compartilhada) ANTES dos parsers normais.
+    // Nao intercepta se estamos no meio de um fluxo (awaiting_*), pra nao bloquear
+    // respostas legitimas tipo "sim" / "nao" / numero do item a excluir.
+    const inGuidedFlow =
+      !!sessionData.conversation_state &&
+      sessionData.conversation_state !== 'idle';
+
+    if (!inGuidedFlow && session.user_id) {
+      const outOfScope = OutOfScopeDetector.detect(messageText);
+      if (outOfScope) {
+        console.log('🛡️ [SCOPE-GUARD] Intercepted out-of-scope request:', outOfScope.type);
+        // Registra pro roadmap (best-effort, nao bloqueia resposta)
+        try {
+          await supabase.from('scope_requests').insert({
+            user_id: session.user_id,
+            request_type: outOfScope.type,
+            user_message: message.body?.slice(0, 500) ?? null,
+          });
+        } catch (e) {
+          console.warn('[SCOPE-GUARD] Failed to record scope_request (non-blocking):', e);
+        }
+        return {
+          response: OutOfScopeDetector.buildResponse(outOfScope.type),
+          sessionData: { ...sessionData, conversation_state: 'idle' },
+        };
+      }
+    }
+
     // 🔍 DEBUG: Log detalhado de TODA mensagem recebida
     console.log('📨 === DEBUG: MENSAGEM RECEBIDA ===');
     console.log('De:', message.from);
@@ -2730,21 +2853,90 @@ class WhatsAppAgent {
     // PRIORIDADE 1: Se estamos aguardando categoria, processar resposta
     if (sessionData.conversation_state === 'awaiting_category' && sessionData.pending_transaction) {
       console.log('🔵 User is responding to category question');
-      const category = messageText.trim();
+      const categoryRaw = messageText.trim();
+      // Normaliza: capitaliza primeira letra de cada palavra, 100 chars max
+      const category = categoryRaw
+        .slice(0, 100)
+        .split(/\s+/)
+        .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
       const transaction = sessionData.pending_transaction;
-      
+      const txType = (transaction.type ?? 'expense') as 'income' | 'expense';
+
+      // 🆕 Fix bug #3: antes de salvar, verifica se a categoria existe.
+      // Se nao existir E for texto plausivel (nao numero, nao vazio), CRIA.
+      // Isso evita cair silenciosamente em "Outros" quando o user responde
+      // com uma categoria nova tipo "Alimentacao".
+      let resolvedCategoryId: string | undefined = undefined;
+      if (category && category.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(category)) {
+        try {
+          // 1) match por nome exato ou similar
+          const { data: existing } = await supabase
+            .from('categories')
+            .select('id, name')
+            .eq('user_id', session.user_id!)
+            .eq('type', txType)
+            .ilike('name', category)
+            .maybeSingle();
+
+          if (existing?.id) {
+            resolvedCategoryId = existing.id;
+            console.log(`🏷️ Categoria existente encontrada: ${existing.name}`);
+          } else {
+            // 2) tentar match via CategoryMatcher (farmacia -> Saude etc)
+            const match = await CategoryMatcher.findBestCategory(
+              session.user_id!,
+              category,
+              txType
+            );
+            if (
+              match.category_id &&
+              match.category_name.toLowerCase() !== 'outros' &&
+              match.category_name.toLowerCase() !== 'outras' &&
+              match.category_name !== 'Sem categoria'
+            ) {
+              resolvedCategoryId = match.category_id;
+              console.log(`🏷️ Categoria por match semantico: ${match.category_name}`);
+            } else {
+              // 3) CRIAR nova categoria com o nome dado pelo user
+              const { data: created, error: createErr } = await supabase
+                .from('categories')
+                .insert({
+                  user_id: session.user_id!,
+                  name: category,
+                  type: txType,
+                  is_default: false,
+                })
+                .select('id')
+                .single();
+
+              if (createErr) {
+                console.warn('Falha ao criar categoria nova (segue com match padrao):', createErr);
+              } else if (created?.id) {
+                resolvedCategoryId = created.id;
+                console.log(`✨ Nova categoria criada pelo WhatsApp: ${category}`);
+              }
+            }
+          }
+        } catch (catErr) {
+          console.error('Erro ao resolver categoria (segue com fluxo padrao):', catErr);
+        }
+      }
+
       // Salvar transação com a categoria informada (título será usado para match)
       const txToSave = {
         ...transaction,
-        title: category, // Usar a categoria como título para o match automático
+        title: transaction.title && transaction.title !== 'Sem título' ? transaction.title : category,
+        category_id: resolvedCategoryId,
         date: transaction.date || new Date().toISOString().split('T')[0]
       };
-      
-      console.log('🚀 Saving transaction with user-provided category:', { 
-        title: category, 
-        amount: transaction.amount 
+
+      console.log('🚀 Saving transaction with user-provided category:', {
+        title: txToSave.title,
+        amount: transaction.amount,
+        categoryId: resolvedCategoryId ?? '(auto-match)',
       });
-      
+
       const saveResult = await this.saveTransaction(session.user_id!, txToSave);
 
       // 🧠 Learn pattern: associate original title keywords with the chosen category
@@ -3253,17 +3445,61 @@ class WhatsAppAgent {
     // Se o parsing falhou mas detectamos um número, perguntar a categoria
     if (!parseResult && /\d+/.test(messageText)) {
       console.log('🔵 Parser failed but number detected, asking for category');
-      
+
       // Extrair o número da mensagem (formato brasileiro: 1.000,00 ou 1000)
       const numberMatch = messageText.match(/(\d+(?:[.,]\d+)*(?:[.,]\d{2})?)/);
       if (numberMatch) {
         const amount = parseBrazilianNumber(numberMatch[1]);
         console.log(`🔵 Extracted amount: raw="${numberMatch[1]}" parsed=${amount}`);
-        
+
         // Determinar tipo baseado em palavras-chave
         const isIncome = /recebi|receita|entrada|ganho|salario|salário/.test(messageText);
         const type = isIncome ? 'income' : 'expense';
-        
+
+        // Extrair contexto textual (removendo o número) pra tentar categorizar
+        const textWithoutAmount = messageText
+          .replace(numberMatch[0], ' ')
+          .replace(/\br\$\s*/gi, ' ')
+          .replace(/\breais?\b/gi, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        // 🎯 Fix bug #4: se o texto tem termo claro (farmácia, mercado, etc),
+        // rodar matcher ANTES de perguntar categoria. Só pergunta se o matcher
+        // nao achar match confiavel.
+        if (textWithoutAmount && textWithoutAmount.length >= 3 && session.user_id) {
+          try {
+            const prematch = await CategoryMatcher.findBestCategory(
+              session.user_id,
+              textWithoutAmount,
+              type
+            );
+            if (
+              prematch.category_id &&
+              prematch.category_name !== 'Sem categoria' &&
+              prematch.category_name.toLowerCase() !== 'outros' &&
+              prematch.category_name.toLowerCase() !== 'outras'
+            ) {
+              console.log(`🎯 Pre-match hit: "${textWithoutAmount}" → ${prematch.category_name}, skipping category question`);
+              const txToSave: Partial<Transaction> = {
+                amount,
+                title: textWithoutAmount,
+                type,
+                date: new Date().toISOString().split('T')[0],
+                source: 'whatsapp',
+                category_id: prematch.category_id,
+              };
+              const saveResult = await this.saveTransaction(session.user_id, txToSave);
+              return {
+                response: saveResult,
+                sessionData: { ...sessionData, conversation_state: 'idle' },
+              };
+            }
+          } catch (preMatchErr) {
+            console.warn('Pre-match failed, falling back to category question:', preMatchErr);
+          }
+        }
+
         // Buscar categorias do tipo correto para sugerir
         let categoryExamples = '• Alimentação\n• Transporte\n• Moradia';
         try {
@@ -3271,39 +3507,40 @@ class WhatsAppAgent {
             Deno.env.get('SUPABASE_URL')!,
             Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
           );
-          
+
           const { data: categories } = await supabase
             .from('categories')
             .select('name')
             .eq('user_id', session.user_id)
             .eq('type', type)
             .limit(4);
-          
+
           if (categories && categories.length > 0) {
             categoryExamples = categories.map(c => `• ${c.name}`).join('\n');
           } else {
             // Exemplos padrão baseados no tipo
-            categoryExamples = type === 'income' 
+            categoryExamples = type === 'income'
               ? '• Salário\n• Freelance\n• Projetos\n• Investimentos'
               : '• Alimentação\n• Transporte\n• Moradia\n• Saúde';
           }
         } catch (error) {
           console.log('Error fetching categories for examples:', error);
         }
-        
+
         // Salvar transação pendente
         const pendingTransaction: Partial<Transaction> = {
           amount,
-          title: 'Sem título', // Será substituído pela categoria
+          title: textWithoutAmount || 'Sem título',
           type,
           date: new Date().toISOString().split('T')[0],
           source: 'whatsapp'
         };
-        
+
         return {
           response: `💡 Detectei um valor de R$ ${brl(amount)}\n\n` +
                    `Para qual categoria essa ${type === 'income' ? 'receita' : 'despesa'}?\n\n` +
-                   `Exemplos de categorias de ${type === 'income' ? 'receita' : 'despesa'}:\n` +
+                   `Você pode me responder com o nome de uma categoria existente ou uma nova — se não existir, eu crio pra você.\n\n` +
+                   `*Suas categorias de ${type === 'income' ? 'receita' : 'despesa'}:*\n` +
                    categoryExamples,
           sessionData: {
             ...sessionData,
