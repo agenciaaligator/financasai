@@ -3041,8 +3041,18 @@ class WhatsAppAgent {
           `Se preferir que vire uma categoria separada, me avise ou crie no painel.\n\n`;
       }
 
+      // saveResult pode ser { response, transactionId, sendButtons } OU uma
+      // string legada. Normaliza pra extrair so o texto da resposta.
+      const saveResponseText = typeof saveResult === 'string'
+        ? saveResult
+        : saveResult?.response ?? '';
+      const saveTxId = typeof saveResult === 'object' ? saveResult.transactionId : undefined;
+      const saveBtn = typeof saveResult === 'object' ? saveResult.sendButtons : false;
+
       return {
-        response: categoryNotice + saveResult,
+        response: categoryNotice + saveResponseText,
+        transactionId: saveTxId,
+        sendButtons: saveBtn,
         sessionData: { ...sessionData, conversation_state: 'idle', pending_transaction: undefined }
       };
     }
