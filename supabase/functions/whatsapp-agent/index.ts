@@ -4801,15 +4801,32 @@ class WhatsAppAgent {
       console.log(`🏢 [saveTransaction] Selected organization_id: ${organization_id} (source: ${organizationSource})`);
 
       // Buscar melhor categoria automaticamente se não foi especificada
-      let categoryInfo = { category_id: null, category_name: 'Sem categoria', suggested: false };
-      
+      let categoryInfo: { category_id: string | null; category_name: string; suggested: boolean } = {
+        category_id: null,
+        category_name: 'Sem categoria',
+        suggested: false,
+      };
+
       if (!transaction.category_id && transaction.title && transaction.type) {
         categoryInfo = await CategoryMatcher.findBestCategory(
-          userId, 
-          transaction.title, 
+          userId,
+          transaction.title,
           transaction.type
         );
         console.log('Category matched:', categoryInfo);
+      } else if (transaction.category_id) {
+        // 🔧 Fix: quando chamador ja resolveu a categoria (pre-match no fluxo
+        // "valor sem titulo" ou awaiting_category), precisamos buscar o NOME
+        // pra resposta nao sair com "Sem categoria".
+        const { data: cat } = await supabase
+          .from('categories')
+          .select('id, name')
+          .eq('id', transaction.category_id)
+          .maybeSingle();
+        if (cat?.name) {
+          categoryInfo = { category_id: cat.id, category_name: cat.name, suggested: false };
+          console.log('🏷️ Category resolved by id (from caller):', categoryInfo);
+        }
       }
 
       // HEURÍSTICA DE DATA: Aceitar datas de até 60 dias no passado e 90 dias no futuro
