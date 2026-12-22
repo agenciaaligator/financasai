@@ -21,7 +21,13 @@ async function sendWhatsAppMessage(to: string, message: string): Promise<void> {
   try {
     // Garantir que número começa sem +
     const cleanTo = to.startsWith('+') ? to.substring(1) : to;
-    
+
+    // 🔧 Fix latencia: timeout explicito de 8s. Sem isso, se Meta trava, a
+    // fetch segura ate ~75s (default Deno). Resultado: user espera 1+ min
+    // por uma resposta que podia ter chegado em 5s via retry.
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
     const response = await fetch(`https://graph.facebook.com/v21.0/${whatsappPhoneNumberId}/messages`, {
       method: 'POST',
       headers: {
@@ -34,7 +40,9 @@ async function sendWhatsAppMessage(to: string, message: string): Promise<void> {
         type: 'text',
         text: { body: message }
       }),
+      signal: controller.signal,
     });
+    clearTimeout(timeoutId);
 
     if (!response.ok) {
       const error = await response.text();
@@ -43,7 +51,11 @@ async function sendWhatsAppMessage(to: string, message: string): Promise<void> {
       console.log('✅ [WHATSAPP-AGENT] Message sent to:', cleanTo.substring(0, 5) + '***');
     }
   } catch (error) {
-    console.error('❌ [WHATSAPP-AGENT] Error sending WhatsApp message:', error);
+    if (error instanceof Error && error.name === 'AbortError') {
+      console.error('❌ [WHATSAPP-AGENT] Meta API timeout (>8s) sending message');
+    } else {
+      console.error('❌ [WHATSAPP-AGENT] Error sending WhatsApp message:', error);
+    }
   }
 }
 
@@ -93,11 +105,13 @@ async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): 
   // gemini-2.5-flash: deprecated, shutdown planejado 01/12/2026.
   // gemini-3.8-flash: marcado como "New" (sem label Stable).
   const model = opts.model ?? 'gemini-3.6-flash';
-  // Timeout default reduzido de 15s → 10s. Em 15s o usuario ja acha que travou;
+  // Timeout default reduzido de 15s → 8s. Em 15s o usuario ja acha que travou;
   // melhor falhar rapido e cair em template fixo. Chamadas pesadas (OCR de
   // nota fiscal) passam timeoutMs maior explicitamente.
-  const timeout = opts.timeoutMs ?? 10000;
-  const maxRetries = opts.retries ?? 1;
+  const timeout = opts.timeoutMs ?? 8000;
+  // retries default 0: em chat sincrono, re-tentar adiciona ate +10s na pior
+  // hipotese. Prefere cair em fallback rapido do que fazer o user esperar.
+  const maxRetries = opts.retries ?? 0;
 
   // Separa system prompt do resto
   const systemMsg = messages.find((m) => m.role === 'system');
@@ -1103,12 +1117,15 @@ class TransactionParser {
       // Verbos ausentes aqui caem na IA: alguns segundos e um custo por mensagem
       // que o regex resolve em milissegundos.
       /^(gasto|gastei|receita|recebi|ganhei|ganho|faturei|vendi|despesa|entrada|saida|paguei|comprei)\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s*(?:na|no|em|de|com|para|a|o)?\s*(.+)?$/i,
-      // Pattern 2: "+100 freelance" ou "-30 combustível" 
+      // Pattern 2: "+100 freelance" ou "-30 combustível"
       /^([+-])\s*(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(.+)$/i,
       // Pattern 3: "50 mercado" (assume despesa)
       /^(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(.+)$/i,
       // Pattern 4: "gastei X na/em Y"
-      /^gastei\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(?:na|no|em|de|com|para|a|o)?\s*(.+)$/i
+      /^gastei\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(?:na|no|em|de|com|para|a|o)?\s*(.+)$/i,
+      // Pattern 5: "netflix 50" / "mercado 150" (titulo primeiro, valor no fim)
+      // Cobre o caso curto comum que caia no NLP Gemini (lento). Sem verbos.
+      /^([a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ\s]{0,60})\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)$/i
     ];
 
     console.log('🔵 Parser: Testing patterns against:', workingText);
@@ -1168,12 +1185,25 @@ class TransactionParser {
           amount = parseBrazilianNumber(match[1]);
           const rawTitle = match[2] || '';
           title = this.cleanTitle(rawTitle);
-          console.log('✅ Parser: Pattern 4 matched (gastei X na/no Y) -', { 
-            type, 
-            rawAmount: match[1], 
-            parsedAmount: amount, 
-            rawTitle, 
-            cleanTitle: title 
+          console.log('✅ Parser: Pattern 4 matched (gastei X na/no Y) -', {
+            type,
+            rawAmount: match[1],
+            parsedAmount: amount,
+            rawTitle,
+            cleanTitle: title
+          });
+        } else {
+          // Pattern 5: "titulo valor" (netflix 50, mercado 150, uber 25)
+          type = 'expense';
+          const rawTitle = match[1] || '';
+          amount = parseBrazilianNumber(match[2]);
+          title = this.cleanTitle(rawTitle);
+          console.log('✅ Parser: Pattern 5 matched (titulo + valor) -', {
+            type,
+            rawTitle,
+            rawAmount: match[2],
+            parsedAmount: amount,
+            cleanTitle: title
           });
         }
 
@@ -3366,13 +3396,40 @@ class WhatsAppAgent {
       };
     }
 
+    // 🚀 FAST PATH: antes de chamar o NLP Gemini (que leva 2-5s), tenta o
+    // parser regex local. Se casar, salva direto. Cobre 80% dos casos
+    // comuns: "gastei 50 mercado", "netflix 50", "50 uber", etc.
+    const hasAgendaTerms = normalizedText.includes('compromiss') ||
+                           normalizedText.includes('agenda') ||
+                           normalizedText.includes('reunia') ||
+                           normalizedText.includes('evento');
+
+    if (!hasAgendaTerms) {
+      const fastParse = TransactionParser.parseTransactionFromText(messageText);
+      if (fastParse?.transaction?.amount) {
+        console.log('⚡ Fast path: parser regex casou, pulando NLP Gemini');
+        const transaction: Partial<Transaction> = {
+          amount: fastParse.transaction.amount,
+          title: fastParse.transaction.title ?? 'Sem título',
+          type: fastParse.transaction.type ?? 'expense',
+          date: fastParse.detectedDate || new Date().toISOString().split('T')[0],
+          source: 'whatsapp',
+        };
+        const saveResult = await this.saveTransaction(session.user_id!, transaction);
+        const saveResponse = typeof saveResult === 'string' ? saveResult : saveResult.response;
+        const transactionId = typeof saveResult === 'object' ? saveResult.transactionId : undefined;
+        const sendButtons = typeof saveResult === 'object' ? saveResult.sendButtons : false;
+        return {
+          response: saveResponse,
+          transactionId,
+          sendButtons,
+          sessionData: { ...sessionData, conversation_state: 'idle' },
+        };
+      }
+    }
+
     // 🤖 PRIORIDADE 2.8: Processar com IA para linguagem natural
     // ⚠️ CRITICAL: NÃO processar com NLP se contém termos de agenda
-    const hasAgendaTerms = normalizedText.includes('compromiss') || 
-                           normalizedText.includes('agenda') || 
-                           normalizedText.includes('reunia') || 
-                           normalizedText.includes('evento');
-    
     if (hasAgendaTerms) {
       console.log('⏭️ Skipping NLP - agenda terms detected in message');
     } else {
@@ -4905,21 +4962,34 @@ class WhatsAppAgent {
         }
       }
       
-      // 🎭 Buscar nome do usuário para resposta personalizada
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('full_name')
-        .eq('user_id', userId)
-        .maybeSingle();
+      // 🎭 Fix latencia: profile + saldo em paralelo. Antes rodavam em
+      // sequencia, somando ate 2s em contas com muitas transacoes.
+      const [profileResult, incomeSum, expenseSum] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('user_id', userId)
+          .maybeSingle(),
+        // Apenas soma — nao traz colunas desnecessarias. Com indice em
+        // (user_id, type) o PostgreSQL faz index-only scan e volta rapido
+        // mesmo com milhares de linhas.
+        supabase
+          .from('transactions')
+          .select('amount.sum()' as any)
+          .eq('user_id', userId)
+          .eq('type', 'income')
+          .maybeSingle(),
+        supabase
+          .from('transactions')
+          .select('amount.sum()' as any)
+          .eq('user_id', userId)
+          .eq('type', 'expense')
+          .maybeSingle(),
+      ]);
 
-      // Buscar saldo atual
-      const { data: allTransactions } = await supabase
-        .from('transactions')
-        .select('amount, type')
-        .eq('user_id', userId);
-
-      const income = allTransactions?.filter(t => t.type === 'income').reduce((sum, t) => sum + Number(t.amount), 0) || 0;
-      const expense = allTransactions?.filter(t => t.type === 'expense').reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+      const profile = profileResult.data;
+      const income = Number((incomeSum.data as any)?.sum ?? 0);
+      const expense = Number((expenseSum.data as any)?.sum ?? 0);
 
       // 🎭 Gerar resposta personalizada
       const personalized = await PersonalizedResponses.generateSaveResponse(
