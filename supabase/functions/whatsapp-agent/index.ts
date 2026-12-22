@@ -3162,8 +3162,12 @@ class WhatsAppAgent {
     }
     
     // Pagar/dar baixa: "paguei internet" ou "pagar conta de luz"
+    // IMPORTANTE: se tiver QUALQUER numero no termo ("paguei a luz 180",
+    // "paguei 50 mercado"), e lancamento de despesa, nao baixa de conta fixa.
+    // Antes checava so se COMEÇAVA com numero, pegava "paguei a luz 180"
+    // erradamente como baixa.
     const pagarContaMatch = normalizedText.match(pagarContaRegex);
-    if (pagarContaMatch && !pagarContaMatch[2].match(/^\d/)) { // Não é "paguei 50 mercado"
+    if (pagarContaMatch && !/\d/.test(pagarContaMatch[2])) {
       console.log('🔄 COMMAND DETECTED: dar baixa em conta fixa');
       const searchTerm = pagarContaMatch[2].trim();
       return await this.markRecurringInstanceAsPaid(session.user_id!, searchTerm);
@@ -3412,23 +3416,96 @@ class WhatsAppAgent {
     if (!hasAgendaTerms) {
       const fastParse = TransactionParser.parseTransactionFromText(messageText);
       if (fastParse?.transaction?.amount) {
-        console.log('⚡ Fast path: parser regex casou, pulando NLP Gemini');
-        const transaction: Partial<Transaction> = {
-          amount: fastParse.transaction.amount,
-          title: fastParse.transaction.title ?? 'Sem título',
-          type: fastParse.transaction.type ?? 'expense',
-          date: fastParse.detectedDate || new Date().toISOString().split('T')[0],
+        const parsedTitle = (fastParse.transaction.title ?? 'Sem título').trim();
+        const parsedType = fastParse.transaction.type ?? 'expense';
+        const parsedAmount = fastParse.transaction.amount;
+        const parsedDate = fastParse.detectedDate || new Date().toISOString().split('T')[0];
+
+        // 🎯 Pre-check de categoria: so salva DIRETO se o matcher achar algo
+        // confiavel (match exato/similar/pattern/keyword). Se cair em "Outros"
+        // ou se nao tiver titulo claro, PERGUNTA categoria pro user — evita
+        // o bug "jardinagem 100 → Outros silencioso" reportado.
+        let fastCategoryId: string | undefined = undefined;
+        if (parsedTitle && parsedTitle.length >= 2 && parsedTitle !== 'Sem título') {
+          try {
+            const prematch = await CategoryMatcher.findBestCategory(
+              session.user_id!,
+              parsedTitle,
+              parsedType
+            );
+            if (
+              prematch.category_id &&
+              prematch.category_name !== 'Sem categoria' &&
+              prematch.category_name.toLowerCase() !== 'outros' &&
+              prematch.category_name.toLowerCase() !== 'outras' &&
+              !prematch.suggested // so pula pergunta se o match for CERTO (nao AI-sugerido)
+            ) {
+              fastCategoryId = prematch.category_id;
+            }
+          } catch (err) {
+            console.warn('Fast path pre-match falhou, perguntando categoria:', err);
+          }
+        }
+
+        if (fastCategoryId) {
+          console.log(`⚡ Fast path: parser casou + categoria confiavel, salvando direto`);
+          const transaction: Partial<Transaction> = {
+            amount: parsedAmount,
+            title: parsedTitle,
+            type: parsedType,
+            date: parsedDate,
+            source: 'whatsapp',
+            category_id: fastCategoryId,
+          };
+          const saveResult = await this.saveTransaction(session.user_id!, transaction);
+          const saveResponse = typeof saveResult === 'string' ? saveResult : saveResult.response;
+          const transactionId = typeof saveResult === 'object' ? saveResult.transactionId : undefined;
+          const sendButtons = typeof saveResult === 'object' ? saveResult.sendButtons : false;
+          return {
+            response: saveResponse,
+            transactionId,
+            sendButtons,
+            sessionData: { ...sessionData, conversation_state: 'idle' },
+          };
+        }
+
+        // 🙋 Sem categoria confiavel: pergunta ao user em vez de salvar em
+        // Outros silenciosamente. O user pode responder com nome existente
+        // OU com nome novo (que o handler awaiting_category cria).
+        console.log(`⚡ Fast path: parser casou mas sem categoria confiavel, perguntando (titulo: "${parsedTitle}")`);
+        const pendingTransaction: Partial<Transaction> = {
+          amount: parsedAmount,
+          title: parsedTitle,
+          type: parsedType,
+          date: parsedDate,
           source: 'whatsapp',
         };
-        const saveResult = await this.saveTransaction(session.user_id!, transaction);
-        const saveResponse = typeof saveResult === 'string' ? saveResult : saveResult.response;
-        const transactionId = typeof saveResult === 'object' ? saveResult.transactionId : undefined;
-        const sendButtons = typeof saveResult === 'object' ? saveResult.sendButtons : false;
+
+        // Busca exemplos de categorias do user
+        let categoryExamples = parsedType === 'income'
+          ? '• Salário\n• Freelance\n• Vendas'
+          : '• Alimentação\n• Transporte\n• Moradia';
+        try {
+          const { data: cats } = await supabase
+            .from('categories')
+            .select('name')
+            .eq('user_id', session.user_id!)
+            .eq('type', parsedType)
+            .limit(5);
+          if (cats && cats.length > 0) {
+            categoryExamples = cats.map(c => `• ${c.name}`).join('\n');
+          }
+        } catch {}
+
         return {
-          response: saveResponse,
-          transactionId,
-          sendButtons,
-          sessionData: { ...sessionData, conversation_state: 'idle' },
+          response: `💡 Registrei "${parsedTitle}" com R$ ${brl(parsedAmount)} como ${parsedType === 'income' ? 'receita' : 'despesa'}.\n\n` +
+                   `Em qual categoria encaixo? Pode responder com uma destas ou me dar um nome novo (eu crio a categoria):\n\n` +
+                   `${categoryExamples}`,
+          sessionData: {
+            ...sessionData,
+            conversation_state: 'awaiting_category',
+            pending_transaction: pendingTransaction,
+          },
         };
       }
     }
