@@ -4989,32 +4989,22 @@ class WhatsAppAgent {
       
       // 🎭 Fix latencia: profile + saldo em paralelo. Antes rodavam em
       // sequencia, somando ate 2s em contas com muitas transacoes.
-      const [profileResult, incomeSum, expenseSum] = await Promise.all([
+      const [profileResult, allTxResult] = await Promise.all([
         supabase
           .from('profiles')
           .select('full_name')
           .eq('user_id', userId)
           .maybeSingle(),
-        // Apenas soma — nao traz colunas desnecessarias. Com indice em
-        // (user_id, type) o PostgreSQL faz index-only scan e volta rapido
-        // mesmo com milhares de linhas.
         supabase
           .from('transactions')
-          .select('amount.sum()' as any)
-          .eq('user_id', userId)
-          .eq('type', 'income')
-          .maybeSingle(),
-        supabase
-          .from('transactions')
-          .select('amount.sum()' as any)
-          .eq('user_id', userId)
-          .eq('type', 'expense')
-          .maybeSingle(),
+          .select('amount, type')
+          .eq('user_id', userId),
       ]);
 
       const profile = profileResult.data;
-      const income = Number((incomeSum.data as any)?.sum ?? 0);
-      const expense = Number((expenseSum.data as any)?.sum ?? 0);
+      const allTransactions = allTxResult.data;
+      const income = allTransactions?.filter(t => t.type === 'income').reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+      const expense = allTransactions?.filter(t => t.type === 'expense').reduce((sum, t) => sum + Number(t.amount), 0) || 0;
 
       // 🎭 Gerar resposta personalizada
       const personalized = await PersonalizedResponses.generateSaveResponse(
