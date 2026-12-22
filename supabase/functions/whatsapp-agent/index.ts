@@ -2882,6 +2882,9 @@ class WhatsAppAgent {
       // Isso evita cair silenciosamente em "Outros" quando o user responde
       // com uma categoria nova tipo "Alimentacao".
       let resolvedCategoryId: string | undefined = undefined;
+      type CategoryResolution = 'existing_exact' | 'existing_semantic' | 'created_new' | 'fallback';
+      let categoryResolution: CategoryResolution = 'fallback';
+      let resolvedCategoryName = category;
       if (category && category.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(category)) {
         try {
           // 1) match por nome exato ou similar
@@ -2895,6 +2898,8 @@ class WhatsAppAgent {
 
           if (existing?.id) {
             resolvedCategoryId = existing.id;
+            resolvedCategoryName = existing.name;
+            categoryResolution = 'existing_exact';
             console.log(`🏷️ Categoria existente encontrada: ${existing.name}`);
           } else {
             // 2) tentar match via CategoryMatcher (farmacia -> Saude etc)
@@ -2910,6 +2915,8 @@ class WhatsAppAgent {
               match.category_name !== 'Sem categoria'
             ) {
               resolvedCategoryId = match.category_id;
+              resolvedCategoryName = match.category_name;
+              categoryResolution = 'existing_semantic';
               console.log(`🏷️ Categoria por match semantico: ${match.category_name}`);
             } else {
               // 3) CRIAR nova categoria com o nome dado pelo user
@@ -2928,6 +2935,8 @@ class WhatsAppAgent {
                 console.warn('Falha ao criar categoria nova (segue com match padrao):', createErr);
               } else if (created?.id) {
                 resolvedCategoryId = created.id;
+                resolvedCategoryName = category;
+                categoryResolution = 'created_new';
                 console.log(`✨ Nova categoria criada pelo WhatsApp: ${category}`);
               }
             }
@@ -2982,9 +2991,23 @@ class WhatsAppAgent {
           pending_transaction: undefined
         }
       });
-      
+
+      // 🏷️ Prefixo educativo: avisa quando CRIEI uma categoria nova ou
+      // quando apontei pra uma existente similar (user disse "farmacia" → usei "Saude").
+      let categoryNotice = '';
+      if (categoryResolution === 'created_new') {
+        categoryNotice =
+          `✨ *Criei a categoria "${resolvedCategoryName}" pra você!*\n` +
+          `Agora todos os próximos lançamentos que combinarem com ela vão entrar aqui automaticamente. ` +
+          `Se quiser mudar o nome ou apagar depois, é no painel (donawilma.com.br → Categorias).\n\n`;
+      } else if (categoryResolution === 'existing_semantic' && resolvedCategoryName.toLowerCase() !== category.toLowerCase()) {
+        categoryNotice =
+          `💡 Entendi "${category}" e usei a categoria *"${resolvedCategoryName}"* que você já tinha. ` +
+          `Se preferir que vire uma categoria separada, me avise ou crie no painel.\n\n`;
+      }
+
       return {
-        response: saveResult,
+        response: categoryNotice + saveResult,
         sessionData: { ...sessionData, conversation_state: 'idle', pending_transaction: undefined }
       };
     }
