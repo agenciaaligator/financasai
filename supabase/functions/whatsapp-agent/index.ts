@@ -3491,7 +3491,8 @@ class WhatsAppAgent {
           source: 'whatsapp',
         };
 
-        // Busca exemplos de categorias do user
+        // Busca exemplos de categorias do user (prefere ordem alfabetica
+        // pra ficar previsivel, nao os 5 primeiros aleatorios).
         let categoryExamples = parsedType === 'income'
           ? '• Salário\n• Freelance\n• Vendas'
           : '• Alimentação\n• Transporte\n• Moradia';
@@ -3501,21 +3502,31 @@ class WhatsAppAgent {
             .select('name')
             .eq('user_id', session.user_id!)
             .eq('type', parsedType)
-            .limit(5);
+            .order('name', { ascending: true });
           if (cats && cats.length > 0) {
             categoryExamples = cats.map(c => `• ${c.name}`).join('\n');
           }
         } catch {}
 
+        const nextSessionData: SessionData = {
+          ...sessionData,
+          conversation_state: 'awaiting_category',
+          pending_transaction: pendingTransaction,
+        };
+
+        // 🔧 CRITICO: persistir o estado no banco. Sem isso a proxima
+        // mensagem do user cai em session.conversation_state='idle' e o
+        // handler awaiting_category nunca roda — categoria nova nao e
+        // criada e a transacao vai pra Outros via findBestCategory.
+        await SessionManager.updateSession(session.id, {
+          session_data: nextSessionData,
+        });
+
         return {
           response: `💡 Registrei "${parsedTitle}" com R$ ${brl(parsedAmount)} como ${parsedType === 'income' ? 'receita' : 'despesa'}.\n\n` +
                    `Em qual categoria encaixo? Pode responder com uma destas ou me dar um nome novo (eu crio a categoria):\n\n` +
                    `${categoryExamples}`,
-          sessionData: {
-            ...sessionData,
-            conversation_state: 'awaiting_category',
-            pending_transaction: pendingTransaction,
-          },
+          sessionData: nextSessionData,
         };
       }
     }
