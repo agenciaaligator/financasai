@@ -23,7 +23,7 @@ import { Badge } from "@/components/ui/badge";
 
 export function AgendaPage() {
   const { connection, loading, syncing, connect, disconnect, sync, refresh: refreshConnection } = useGoogleCalendar();
-  const { commitments, loading: loadingCommitments, refresh } = useCommitments();
+  const { commitments, loading: loadingCommitments, refresh, range, setRange } = useCommitments("week");
   const [params] = useSearchParams();
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Commitment | null>(null);
@@ -149,8 +149,17 @@ export function AgendaPage() {
 
       {connection && !connection.needs_reauth && connection.is_active && (
         <Card className="bg-gradient-card shadow-card border-0">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Próximos compromissos</CardTitle>
+          <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <CardTitle>
+                {range === "week" ? "Próximos 7 dias" : "Todos os compromissos"}
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-1">
+                {range === "week"
+                  ? "Mostrando apenas a semana atual — veja tudo abaixo."
+                  : "Mostrando compromissos passados recentes e todos os futuros."}
+              </p>
+            </div>
             <Button
               onClick={() => {
                 setEditing(null);
@@ -174,9 +183,18 @@ export function AgendaPage() {
             {loadingCommitments ? (
               <div className="flex justify-center p-4"><RefreshCw className="animate-spin h-4 w-4" /></div>
             ) : commitments.length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-4">
-                Nenhum compromisso agendado.
-              </p>
+              <div className="text-center py-4 space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {range === "week"
+                    ? "Nenhum compromisso nos próximos 7 dias."
+                    : "Nenhum compromisso agendado."}
+                </p>
+                {range === "week" && (
+                  <Button variant="outline" size="sm" onClick={() => setRange("all")}>
+                    Ver todos os compromissos
+                  </Button>
+                )}
+              </div>
             ) : (
               <ul className="space-y-3">
                 {commitments.map((c) => (
@@ -220,6 +238,17 @@ export function AgendaPage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {!loadingCommitments && commitments.length > 0 && (
+              <div className="pt-4 mt-4 border-t flex justify-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRange(range === "week" ? "all" : "week")}
+                >
+                  {range === "week" ? "Ver todos os compromissos" : "Ver apenas próximos 7 dias"}
+                </Button>
+              </div>
             )}
           </CardContent>
         </Card>

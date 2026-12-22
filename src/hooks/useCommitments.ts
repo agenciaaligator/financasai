@@ -13,24 +13,39 @@ export interface Commitment {
   google_event_id: string | null;
 }
 
-export function useCommitments() {
+type Range = "week" | "all";
+
+export function useCommitments(initialRange: Range = "week") {
   const { t } = useTranslation();
   const [commitments, setCommitments] = useState<Commitment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [range, setRange] = useState<Range>(initialRange);
 
-  const fetch = useCallback(async () => {
+  const fetch = useCallback(async (overrideRange?: Range) => {
+    const activeRange = overrideRange ?? range;
     setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { setLoading(false); return; }
 
-      const { data, error } = await supabase
+      const now = Date.now();
+      const since = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+
+      let query = supabase
         .from("commitments")
         .select("id, title, description, scheduled_at, duration_minutes, location, google_event_id")
         .eq("user_id", user.id)
-        .gte("scheduled_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
-        .order("scheduled_at", { ascending: true })
-        .limit(100);
+        .gte("scheduled_at", since)
+        .order("scheduled_at", { ascending: true });
+
+      if (activeRange === "week") {
+        const until = new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
+        query = query.lte("scheduled_at", until).limit(50);
+      } else {
+        query = query.limit(200);
+      }
+
+      const { data, error } = await query;
 
       if (error) throw error;
       setCommitments((data ?? []) as Commitment[]);
@@ -44,9 +59,14 @@ export function useCommitments() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [range]);
 
   useEffect(() => { fetch(); }, [fetch]);
 
-  return { commitments, loading, refresh: fetch };
+  const setRangeAndFetch = (next: Range) => {
+    setRange(next);
+    fetch(next);
+  };
+
+  return { commitments, loading, refresh: fetch, range, setRange: setRangeAndFetch };
 }

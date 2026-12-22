@@ -8087,17 +8087,22 @@ serve(async (req) => {
           try {
             const welcomePhone = cleanPhone.startsWith('+') ? cleanPhone.substring(1) : cleanPhone;
             await sendWhatsAppMessage(welcomePhone,
-              `Olá! Sou a *Dona Wilma*, sua assistente financeira pelo WhatsApp. 🎉\n\n` +
-              `Sua conta foi conectada com sucesso! ✅\n\n` +
-              `*Como usar pelo WhatsApp:*\n` +
-              `📝 Envie "gasto 50 mercado" para registrar uma despesa\n` +
-              `💰 Envie "receita 1000 salário" para registrar uma receita\n` +
-              `📸 Envie uma foto de nota fiscal para registro automático\n` +
-              `💵 Envie "saldo" para ver seu saldo atual\n\n` +
-              `🌐 *Acesse seu painel completo:*\n` +
-              `https://donawilma.com.br\n\n` +
-              `Lá você pode criar categorias personalizadas, definir metas mensais, ver relatórios detalhados e muito mais! 📊\n\n` +
-              `Digite *ajuda* para ver todos os comandos disponíveis.`
+              `Oi, meu bem! Sou a *Dona Wilma* 💛\n` +
+              `Sua assistente pra cuidar das suas finanças, agenda e metas — tudo por aqui, do jeito que você já conversa.\n\n` +
+              `*Você pode falar comigo de 3 formas:*\n` +
+              `🎙️ *Áudio:* grava uma mensagem contando o que gastou ou lembrando de algo\n` +
+              `📸 *Foto:* manda foto do comprovante, cupom fiscal ou boleto que eu registro sozinha\n` +
+              `✍️ *Texto:* escreve naturalmente, como "paguei 120 no mercado" ou "dentista quinta 14h"\n\n` +
+              `*Pra ver seus relatórios, é só pedir:*\n` +
+              `💰 "quanto gastei esse mês?"\n` +
+              `📊 "resumo da semana"\n` +
+              `🏷️ "quanto gastei em mercado?"\n` +
+              `📅 "minha agenda de amanhã"\n` +
+              `💡 "quais contas eu tenho pra pagar?"\n\n` +
+              `*Pra ver tudo organizado num painel:*\n` +
+              `🌐 https://donawilma.com.br\n` +
+              `Lá você conecta o Google Agenda, cria e edita categorias, define metas e vê relatórios detalhados.\n\n` +
+              `Pode começar quando quiser. Se precisar de ajuda, é só digitar *ajuda* 💛`
             );
             console.log('[VALIDATE-CODE] ✅ Welcome message sent successfully');
           } catch (welcomeError) {

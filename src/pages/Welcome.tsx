@@ -354,9 +354,12 @@ export default function Welcome() {
 
             {/* Tips Grid */}
             <div className="bg-[#2B5B84]/[0.03] rounded-[20px] p-8 mb-8">
-              <h3 className="text-xl font-semibold text-center mb-6 flex items-center justify-center gap-2">
+              <h3 className="text-xl font-semibold text-center mb-2 flex items-center justify-center gap-2">
                 💡 {t('welcome.tipsHowTo')}
               </h3>
+              <p className="text-sm text-muted-foreground text-center mb-6 max-w-[520px] mx-auto">
+                {t('welcome.tipsSubtitle', 'Por texto, voz ou foto — no seu WhatsApp, do jeito que você já conversa.')}
+              </p>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 <div className="bg-white rounded-[16px] p-6 text-center shadow-[0_2px_10px_rgba(43,91,132,0.05)] border border-[#E9ECEF]">
                   <div className="text-[2rem] mb-3">💰</div>
