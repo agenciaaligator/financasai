@@ -2154,10 +2154,11 @@ class CategoryMatcher {
    * Prioridade: 1) Match exato, 2) Similaridade, 3) User patterns, 4) Dicionário, 5) AI, 6) "Outros"
    */
   static async findBestCategory(
-    userId: string, 
-    title: string, 
+    userId: string,
+    title: string,
     type: 'income' | 'expense'
   ): Promise<{ category_id: string | null, category_name: string, suggested: boolean }> {
+    console.log(`🔍 findBestCategory START: title="${title}", type=${type}, user=${userId.substring(0, 8)}***`);
     try {
       // Buscar todas as categorias do usuário do tipo correto
       const { data: categories, error } = await supabase
@@ -2167,9 +2168,11 @@ class CategoryMatcher {
         .eq('type', type);
 
       if (error || !categories || categories.length === 0) {
-        console.log('No categories found for user');
+        console.log(`❌ No categories found for user (error: ${error?.message}, count: ${categories?.length})`);
         return { category_id: null, category_name: 'Outros', suggested: false };
       }
+
+      console.log(`🔍 User has ${categories.length} ${type} categories: ${categories.map(c => c.name).join(', ')}`);
 
       const normalizedTitle = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -2222,8 +2225,10 @@ class CategoryMatcher {
       // 5. 📖 Dicionário de termos do dia a dia (instantâneo, sem custo)
       const keywordMatch = this.findKeywordCategory(title, type, categories);
       if (keywordMatch) {
+        console.log(`✅ findBestCategory: keyword match: "${title}" -> ${keywordMatch.category_name}`);
         return keywordMatch;
       }
+      console.log(`⚠️ findBestCategory: nenhum keyword casou pra "${title}". Passando pra AI...`);
 
       // 6. 🤖 Usar IA para sugestão inteligente
       console.log('🤖 No exact/similar/pattern/keyword match, trying AI categorization...');
@@ -2247,7 +2252,7 @@ class CategoryMatcher {
       return { category_id: categories[0].id, category_name: categories[0].name, suggested: false };
 
     } catch (error) {
-      console.error('Error finding category:', error);
+      console.error(`❌ findBestCategory THROWN for title="${title}" type=${type}:`, error);
       return { category_id: null, category_name: 'Sem categoria', suggested: false };
     }
   }
@@ -4906,6 +4911,26 @@ class WhatsAppAgent {
         }
       }
       
+      // 🛡️ Fallback defensivo: se findBestCategory nao conseguiu resolver
+      // (nenhum match + Outros nao existe + catch), pelo menos pega "Outros"
+      // do banco. Nunca salvar NULL se a categoria Outros existe.
+      let finalCategoryId: string | null = transaction.category_id || categoryInfo.category_id;
+      let finalCategoryName: string = categoryInfo.category_name;
+      if (!finalCategoryId) {
+        const { data: fallbackOutros } = await supabase
+          .from('categories')
+          .select('id, name')
+          .eq('user_id', userId)
+          .eq('type', transaction.type!)
+          .ilike('name', 'outros')
+          .maybeSingle();
+        if (fallbackOutros?.id) {
+          finalCategoryId = fallbackOutros.id;
+          finalCategoryName = fallbackOutros.name;
+          console.log(`🛡️ Fallback: usando Outros (${fallbackOutros.id}) pra categoria`);
+        }
+      }
+
       const transactionData = {
         user_id: userId,
         amount: transaction.amount,
@@ -4913,7 +4938,7 @@ class WhatsAppAgent {
         type: transaction.type,
         date: finalDate || transaction.date,
         description: dateNote ? `${dateNote}${transaction.description ? '\n' + transaction.description : ''}` : transaction.description,
-        category_id: transaction.category_id || categoryInfo.category_id,
+        category_id: finalCategoryId,
         source: 'whatsapp',
         organization_id: organization_id
       };
@@ -4998,7 +5023,7 @@ class WhatsAppAgent {
           type: transaction.type!,
           amount: transaction.amount!,
           title: transaction.title!,
-          category_name: categoryInfo.category_name
+          category_name: finalCategoryName
         },
         {
           income,
@@ -5006,20 +5031,20 @@ class WhatsAppAgent {
           total: income - expense
         }
       );
-      
+
       console.log('🔵 saveTransaction: Formatting structured response');
-      
+
       // Formatar resposta estruturada como "Meu Assessor" com botões interativos
       const emoji = transaction.type === 'expense' ? '💸' : '💰';
-      const categoryEmoji = PersonalizedResponses.categoryEmojis[categoryInfo.category_name] || '📦';
+      const categoryEmoji = PersonalizedResponses.categoryEmojis[finalCategoryName] || '📦';
       const currentBalance = income - expense;
       const typeText = transaction.type === 'income' ? 'Receita' : 'Despesa';
-      
+
       const structuredResponse = `✅ *Transação registrada com sucesso!*\n\n` +
         `📝 *Título:* ${transaction.title}\n` +
         `${emoji} *Valor:* R$ ${brl(transaction.amount!)}\n` +
         `🏷️ *Tipo:* ${typeText}\n` +
-        `${categoryEmoji} *Categoria:* ${categoryInfo.category_name}\n` +
+        `${categoryEmoji} *Categoria:* ${finalCategoryName}\n` +
         `📅 *Data:* ${new Date(transaction.date!).toLocaleDateString('pt-BR')}\n\n` +
         `💰 *Saldo atual:* R$ ${brl(currentBalance)}\n\n` +
         `📊 Para visualizar mais detalhes e relatórios, acesse a plataforma:\n` +
