@@ -5140,36 +5140,63 @@ class WhatsAppAgent {
         `📊 Para visualizar mais detalhes e relatórios, acesse a plataforma:\n` +
         `🔗 https://donawilma.com.br`;
 
-      // 💡 Detectar se a transação parece recorrente
-      const recurringKeywords = [
-        // Originais
-        'luz', 'agua', 'água', 'aluguel', 'internet', 'netflix', 'spotify', 'assinatura', 'condominio', 'condomínio', 'seguro', 'plano', 'telefone', 'celular', 'academia', 'escola', 'faculdade', 'mensalidade', 'iptu', 'ipva',
-        // Energia
-        'energia', 'eletricidade', 'enel', 'eletropaulo', 'cpfl', 'cemig', 'light', 'equatorial', 'celesc', 'copel', 'energisa', 'neoenergia', 'coelba',
-        // Gás
-        'gas', 'gás', 'comgas', 'comgás', 'naturgy',
-        // Saneamento
-        'saneamento', 'sabesp', 'cedae', 'copasa', 'sanepar', 'embasa',
-        // Outros serviços
-        'lixo', 'taxa', 'parcela', 'financiamento', 'consorcio', 'consórcio', 'streaming', 'hbo', 'amazon', 'disney', 'youtube', 'deezer', 'apple'
+      // 💡 Detectar se a transação parece recorrente — dois grupos:
+      // FIXED: valor previsivel todo mes → sugere cadastrar conta fixa
+      // VARIABLE: valor varia (luz, agua, gas, combustivel) → nao sugere
+      // conta fixa pra evitar frustracao ('cadastrei R$ 180 e vem R$ 220
+      // mes que vem'), mas da uma dica educativa.
+      const FIXED_VALUE_KEYWORDS = [
+        // Assinaturas/streaming
+        'netflix', 'spotify', 'hbo', 'disney', 'youtube', 'deezer', 'apple',
+        'amazon', 'assinatura', 'streaming',
+        // Moradia/creditos
+        'aluguel', 'condominio', 'condomínio', 'financiamento', 'consorcio',
+        'consórcio', 'parcela', 'prestacao', 'prestação',
+        // Mensalidades
+        'academia', 'escola', 'faculdade', 'mensalidade', 'plano de saude',
+        'plano de saúde', 'seguro',
+        // Telefonia/internet (geralmente plano fixo)
+        'internet', 'telefone', 'celular', 'plano',
+        // Impostos anuais (fixos quando parcelados)
+        'iptu', 'ipva',
       ];
+      const VARIABLE_VALUE_KEYWORDS = [
+        // Contas de servico (valor varia conforme consumo)
+        'luz', 'energia', 'eletricidade', 'agua', 'água', 'saneamento',
+        'gas', 'gás', 'lixo', 'taxa',
+        // Operadoras de energia/saneamento/gas
+        'enel', 'eletropaulo', 'cpfl', 'cemig', 'light', 'equatorial',
+        'celesc', 'copel', 'energisa', 'neoenergia', 'coelba',
+        'sabesp', 'cedae', 'copasa', 'sanepar', 'embasa',
+        'comgas', 'comgás', 'naturgy',
+        // Combustivel
+        'gasolina', 'etanol', 'alcool', 'álcool', 'diesel', 'combustivel',
+        'combustível', 'posto',
+      ];
+
       const titleLower = (transaction.title || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      const isRecurring = recurringKeywords.some(kw => {
+      const matchKeyword = (kw: string) => {
         const kwNorm = kw.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
         return titleLower.includes(kwNorm);
-      });
+      };
+      const isFixedRecurring = FIXED_VALUE_KEYWORDS.some(matchKeyword);
+      const isVariableRecurring = !isFixedRecurring && VARIABLE_VALUE_KEYWORDS.some(matchKeyword);
 
       let finalResponse = structuredResponse;
       let pendingRecurring: any = undefined;
 
-      if (isRecurring && transaction.type === 'expense') {
-        finalResponse += `\n\n💡 *Essa conta parece se repetir todo mês.* Quer salvar como conta fixa?\nResponda *SIM* para cadastrar automaticamente.`;
+      if (isFixedRecurring && transaction.type === 'expense') {
+        finalResponse += `\n\n💡 *Essa conta parece se repetir todo mês com valor fixo.* Quer salvar como conta fixa?\nResponda *SIM* para cadastrar automaticamente.`;
         pendingRecurring = {
           title: transaction.title,
           amount: transaction.amount,
           type: transaction.type,
           category_id: transactionData.category_id
         };
+      } else if (isVariableRecurring && transaction.type === 'expense') {
+        // Conta mensal mas com valor variavel: nao sugere conta fixa
+        // (valor mudaria mes a mes e frustaria o user), so educa.
+        finalResponse += `\n\n💡 *Essa é uma conta mensal de valor variável*, por isso não cadastro como fixa. Quando chegar o próximo, é só me mandar o valor novo que eu registro aqui pra você.`;
       }
 
       return {
