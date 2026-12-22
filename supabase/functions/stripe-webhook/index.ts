@@ -200,9 +200,11 @@ async function handleCheckoutCompleted(
 
     if (subError) {
       logStep("Error upserting subscription", { error: subError.message });
-    } else {
-      logStep("Subscription created/updated successfully");
+      // Re-throw so the webhook returns 500 and Stripe retries. Returning 200
+      // silently here would leave the user paid but without an active subscription.
+      throw new Error(`Failed to upsert user_subscriptions: ${subError.message}`);
     }
+    logStep("Subscription created/updated successfully");
   }
 
   // ========== ROLE UPDATE (with master/admin protection) ==========

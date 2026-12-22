@@ -146,9 +146,9 @@ export function AdminPanel() {
         onValueChange={handleTabChange}
         className="space-y-4"
       >
-        {/* Tabs com scroll horizontal no mobile, grid no desktop */}
-        <div className="-mx-4 sm:mx-0 overflow-x-auto">
-          <TabsList className="inline-flex lg:grid lg:w-full lg:grid-cols-6 gap-1 md:gap-2 px-4 sm:px-0 min-w-full lg:min-w-0">
+        {/* Tabs: grid 3x2 no mobile pra todas visíveis, grid 6 no desktop */}
+        <div>
+          <TabsList className="grid grid-cols-3 lg:grid-cols-6 gap-1 md:gap-2 h-auto w-full">
             <TabsTrigger value="stats" className="flex items-center gap-2 whitespace-nowrap">
               <BarChart3 className="h-4 w-4 shrink-0" />
               <span className="text-xs sm:text-sm">{t('admin.stats')}</span>
