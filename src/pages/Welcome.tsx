@@ -426,6 +426,29 @@ export default function Welcome() {
               </div>
             </div>
 
+            {/* Expectativas — o que a Wilma AINDA NÃO faz */}
+            <div className="bg-amber-50 border border-amber-200/80 rounded-[20px] p-6 mb-8">
+              <h3 className="text-lg font-semibold mb-2 flex items-center gap-2">
+                💛 {t('welcome.expectationsTitle', 'Pra combinarmos as expectativas')}
+              </h3>
+              <p className="text-sm text-muted-foreground mb-3">
+                {t('welcome.expectationsSubtitle', 'Pra você aproveitar melhor, algumas coisas eu ainda não faço (mas tudo que você pedir eu anoto pra evoluir):')}
+              </p>
+              <ul className="text-sm text-muted-foreground space-y-1.5 list-disc pl-5">
+                <li>{t('welcome.expectationNoTransfer', 'Não faço transferências, pagamentos de boleto ou Pix — isso é no app do seu banco.')}</li>
+                <li>{t('welcome.expectationNoInvest', 'Não cuido de investimentos nem compra de ações.')}</li>
+                <li
+                  dangerouslySetInnerHTML={{
+                    __html: t(
+                      'welcome.expectationNoTotalGoal',
+                      'Não armazeno um "saldo-alvo" (tipo "tenho R$ 5.000, me avisa quando chegar perto"). Pra isso, use <strong>metas por categoria</strong> no painel — quando ultrapassar, eu te aviso no WhatsApp.'
+                    ),
+                  }}
+                />
+                <li>{t('welcome.expectationNoShared', 'Ainda não temos conta compartilhada — cada WhatsApp tem a própria Wilma.')}</li>
+              </ul>
+            </div>
+
             <div className="text-center space-y-3">
               <Button
                 size="lg"

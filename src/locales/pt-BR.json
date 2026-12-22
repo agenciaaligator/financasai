@@ -645,6 +645,12 @@
     "webPanelReportsDesc": "Aba <strong>Relatórios</strong>: gráficos de 12 meses e comparativos. Aba <strong>Movimentações</strong>: edite ou exclua qualquer lançamento.",
     "webPanelSettingsTitle": "⚙️ Configurações da conta",
     "webPanelSettingsDesc": "Atualize seus dados, plano e WhatsApp em <strong>Configurações</strong>. Acesse o painel pelo computador ou celular: <strong>donawilma.com.br</strong>.",
+    "expectationsTitle": "Pra combinarmos as expectativas",
+    "expectationsSubtitle": "Pra você aproveitar melhor, algumas coisas eu ainda não faço (mas tudo que você pedir eu anoto pra evoluir):",
+    "expectationNoTransfer": "Não faço transferências, pagamentos de boleto ou Pix — isso é no app do seu banco.",
+    "expectationNoInvest": "Não cuido de investimentos nem compra de ações.",
+    "expectationNoTotalGoal": "Não armazeno um \"saldo-alvo\" (tipo \"tenho R$ 5.000, me avisa quando chegar perto\"). Pra isso, use <strong>metas por categoria</strong> no painel — quando ultrapassar, eu te aviso no WhatsApp.",
+    "expectationNoShared": "Ainda não temos conta compartilhada — cada WhatsApp tem a própria Wilma.",
     "agendaWebOnlyNotice": "Esta etapa só funciona pelo painel web (aqui pelo navegador). Não é possível conectar a Google Agenda pelo WhatsApp."
   },
   "landing": {

@@ -2282,11 +2282,26 @@ class OutOfScopeDetector {
   }
 
   static buildResponse(type: OutOfScopeType): string {
-    const intro: Record<OutOfScopeType, string> = {
-      saldo_alvo:
-        '🙏 Entendi, mas ainda não dá pra *armazenar um saldo-alvo* comigo (tipo "tenho R$ 5.000 e me avisa quando chegar perto").',
-      alerta_valor:
-        '🙏 Entendi o que você quer, mas ainda não dá pra *configurar um alerta por valor específico* por mensagem comigo.',
+    // Pra saldo_alvo e alerta_valor, redirecionamos ativamente pras METAS
+    // por categoria (feature que existe) com exemplo pratico, ao inves de
+    // so negar. Pras outras (transferencia/investimento/conta compartilhada)
+    // mantem negativa clara porque nao vao virar feature.
+    if (type === 'saldo_alvo' || type === 'alerta_valor') {
+      const topic =
+        type === 'saldo_alvo'
+          ? 'armazenar um saldo-alvo (tipo "tenho R$ 5.000 e me avisa quando chegar perto")'
+          : 'configurar um alerta por valor específico por mensagem';
+
+      return (
+        `🙏 Entendi, mas ainda não dá pra *${topic}* comigo.\n\n` +
+        `*O que já dá pra fazer hoje — e é bem parecido com o que você quer:*\n` +
+        `No painel https://donawilma.com.br você consegue criar *METAS por categoria*. Exemplo: define meta de R$ 800 em Mercado e R$ 400 em Transporte no mês. Quando você se aproximar ou ultrapassar, eu te aviso aqui no WhatsApp automaticamente.\n\n` +
+        `Pra ir pra lá: menu *Dashboard* → seção *Metas mensais* → botão *+ Nova meta*.\n\n` +
+        `Já anotei o seu pedido também pra passar pro time técnico — "meta total do mês" (sem precisar separar por categoria) pode virar funcionalidade futura. 💛`
+      );
+    }
+
+    const intro: Record<Exclude<OutOfScopeType, 'saldo_alvo' | 'alerta_valor'>, string> = {
       transferencia:
         '🙏 Essa não é uma função que eu tenho — eu não faço *transferências nem pago contas*. Pra isso você usa o app do seu banco.',
       investimento:
@@ -2296,15 +2311,14 @@ class OutOfScopeDetector {
     };
 
     const fallback =
-      `\n\nAnotei o seu pedido pra passar pro time técnico — pode virar funcionalidade futura! 💛\n\n` +
-      `*Enquanto isso, aqui comigo você pode:*\n` +
-      `• Registrar gastos e receitas (por texto, voz ou foto do comprovante)\n` +
+      `\n\n*O que eu cuido aqui no WhatsApp:*\n` +
+      `• Registrar gastos e receitas (texto, voz ou foto do comprovante)\n` +
       `• Perguntar "quanto gastei esse mês?" ou "quanto gastei em mercado?"\n` +
       `• Ver seu saldo do mês\n` +
       `• Pedir relatórios: "resumo da semana", "lista das minhas despesas"\n\n` +
-      `No painel https://donawilma.com.br você define metas por categoria — quando ultrapassar, eu te aviso aqui no WhatsApp automaticamente.`;
+      `No painel https://donawilma.com.br você define *metas por categoria* — quando ultrapassar, eu te aviso aqui automaticamente.`;
 
-    return intro[type] + fallback;
+    return intro[type as Exclude<OutOfScopeType, 'saldo_alvo' | 'alerta_valor'>] + fallback;
   }
 }
 
@@ -8320,26 +8334,40 @@ serve(async (req) => {
         } else {
           console.log('[VALIDATE-CODE] ✅ WhatsApp session created successfully');
           
-          // Enviar mensagem de boas-vindas automaticamente
+          // Enviar mensagem de boas-vindas automaticamente (dividida em 2 msgs
+          // pra evitar bloco gigante no WhatsApp e deixar o escopo bem claro)
           try {
             const welcomePhone = cleanPhone.startsWith('+') ? cleanPhone.substring(1) : cleanPhone;
             await sendWhatsAppMessage(welcomePhone,
               `Oi, meu bem! Sou a *Dona Wilma* 💛\n` +
-              `Sua assistente pra cuidar das suas finanças, agenda e metas — tudo por aqui, do jeito que você já conversa.\n\n` +
-              `*Você pode falar comigo de 3 formas:*\n` +
-              `🎙️ *Áudio:* grava uma mensagem contando o que gastou ou lembrando de algo\n` +
+              `Sua assistente pra cuidar das suas finanças e agenda, do jeito que você já conversa aqui no WhatsApp.\n\n` +
+              `*Você fala comigo de 3 formas:*\n` +
+              `🎙️ *Áudio:* grava contando o que gastou ou lembrando de algo\n` +
               `📸 *Foto:* manda foto do comprovante, cupom fiscal ou boleto que eu registro sozinha\n` +
               `✍️ *Texto:* escreve naturalmente, como "paguei 120 no mercado" ou "dentista quinta 14h"\n\n` +
-              `*Pra ver seus relatórios, é só pedir:*\n` +
+              `*Pra ver relatórios, é só pedir:*\n` +
               `💰 "quanto gastei esse mês?"\n` +
               `📊 "resumo da semana"\n` +
               `🏷️ "quanto gastei em mercado?"\n` +
-              `📅 "minha agenda de amanhã"\n` +
-              `💡 "quais contas eu tenho pra pagar?"\n\n` +
-              `*Pra ver tudo organizado num painel:*\n` +
+              `💡 "quais contas eu tenho pra pagar?"`
+            );
+
+            // Segunda mensagem: escopo + painel web (deixa explícito o que faz e não faz)
+            await sendWhatsAppMessage(welcomePhone,
+              `*Pra uma noção geral e configurações, acesse o painel:*\n` +
               `🌐 https://donawilma.com.br\n` +
-              `Lá você conecta o Google Agenda, cria e edita categorias, define metas e vê relatórios detalhados.\n\n` +
-              `Pode começar quando quiser. Se precisar de ajuda, é só digitar *ajuda* 💛`
+              `Lá você:\n` +
+              `• Conecta sua Google Agenda\n` +
+              `• Cria, edita e exclui categorias\n` +
+              `• Define *metas por categoria* (quando ultrapassar, eu te aviso aqui no zap)\n` +
+              `• Vê relatórios detalhados dos seus gastos\n\n` +
+              `*Pra combinarmos as expectativas 💛*\n` +
+              `Eu ainda *não* faço:\n` +
+              `• Transferências, pagamentos de boleto ou Pix\n` +
+              `• Investimentos ou compra de ações\n` +
+              `• Armazenar um "saldo-alvo" (tipo "tenho R$ 5.000, me avisa quando chegar perto") — pra isso use *metas por categoria* no painel\n` +
+              `• Ter mais de uma pessoa na mesma conta\n\n` +
+              `Pode começar quando quiser! Se precisar de ajuda, é só digitar *ajuda*`
             );
             console.log('[VALIDATE-CODE] ✅ Welcome message sent successfully');
           } catch (welcomeError) {
