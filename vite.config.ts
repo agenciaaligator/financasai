@@ -68,8 +68,11 @@ function versionPlugin(): Plugin {
               localStorage.setItem('app_version', DEPLOYED_VERSION);
 
               // Preserva path + query atual (ex: /?tab=transactions) ao recarregar.
+              // Remove v (old), logout e force pra nao entrar em loop infinito.
               var p = new URLSearchParams(window.location.search);
               p.delete('v');
+              p.delete('logout');
+              p.delete('force');
               var extra = p.toString();
               window.location.replace((window.location.pathname || '/') + '?v=' + DEPLOYED_VERSION + (extra ? '&' + extra : '') + (window.location.hash || ''));
               return;
@@ -86,6 +89,8 @@ function versionPlugin(): Plugin {
                   localStorage.setItem('app_version', remoteVersion);
                   var p2 = new URLSearchParams(window.location.search);
                   p2.delete('v');
+                  p2.delete('logout');
+                  p2.delete('force');
                   var extra2 = p2.toString();
                   window.location.replace((window.location.pathname || '/') + '?v=' + remoteVersion + (extra2 ? '&' + extra2 : '') + (window.location.hash || ''));
                 }
