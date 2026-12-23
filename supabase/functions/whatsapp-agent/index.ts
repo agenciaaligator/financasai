@@ -2304,7 +2304,8 @@ type OutOfScopeType =
   | 'alerta_valor'
   | 'transferencia'
   | 'investimento'
-  | 'conta_compartilhada';
+  | 'conta_compartilhada'
+  | 'config_categoria';
 
 class OutOfScopeDetector {
   static detect(text: string): { type: OutOfScopeType } | null {
@@ -2346,10 +2347,37 @@ class OutOfScopeDetector {
       /\b(adicionar?\s+(meu|minha|outro)|conta\s+(compartilh|conjunt|famili)|dividir?\s+com|incluir?\s+(meu|minha)\s+(marido|esposa|filho|filha|m[ãa]e|pai))\b/.test(t);
     if (contaCompartilhada) return { type: 'conta_compartilhada' };
 
+    // 🆕 Config categoria — user pedindo pra criar/adicionar/configurar categoria
+    // ANTES de ter o que registrar. Isso NUNCA deveria virar transacao mas o NLP
+    // Gemini estava chutando valor (bug reportado: "quero que você crie uma
+    // categoria alimentação" → gravou R$ 80 em "Outros"). Com esse detector,
+    // respondemos explicando que categorias sao criadas sob demanda.
+    const configCategoria =
+      /\b(configurar?|cadastrar?|criar?|adicionar?|incluir?|adiciona|cria|cadastra|configura)\b.{0,30}\b(categoria|categorias)\b/.test(t) ||
+      /\b(categoria|categorias)\s+nova\w*\b/.test(t) ||
+      /\bvamos\s+configurar\b/.test(t) ||
+      /\bquero\s+que\s+(voc[eê]|tu|a\s+(wilma|dona))\s+.{0,30}\b(categoria|categorias)\b/.test(t);
+    if (configCategoria) return { type: 'config_categoria' };
+
     return null;
   }
 
   static buildResponse(type: OutOfScopeType): string {
+    // 🆕 Config categoria: explica que nao precisa configurar nada — categorias
+    // sao criadas automaticamente quando a pessoa registra uma transacao com
+    // nome novo. Evita o fluxo de "configurar antes de usar" (fricção) e o bug
+    // de o NLP interpretar "crie categoria X" como transacao.
+    if (type === 'config_categoria') {
+      return (
+        `😊 Você não precisa configurar categorias antes!\n\n` +
+        `Eu já venho com as categorias mais comuns prontas (Alimentação, Mercado, Transporte, Saúde, Lazer, Salário, etc.) e, se você registrar um gasto com um nome que não existe, eu *crio a categoria nova na hora* e te aviso.\n\n` +
+        `*Como usar:*\n` +
+        `• Pra registrar: "mercado 150" ou "recebi 3000 de salário"\n` +
+        `• Pra gerenciar categorias existentes: https://donawilma.com.br → menu *Categorias*\n\n` +
+        `Qualquer coisa é só me mandar o lançamento. 💛`
+      );
+    }
+
     // Pra saldo_alvo e alerta_valor, redirecionamos ativamente pras METAS
     // por categoria (feature que existe) com exemplo pratico, ao inves de
     // so negar. Pras outras (transferencia/investimento/conta compartilhada)
@@ -2369,7 +2397,8 @@ class OutOfScopeDetector {
       );
     }
 
-    const intro: Record<Exclude<OutOfScopeType, 'saldo_alvo' | 'alerta_valor'>, string> = {
+    type FallbackType = Exclude<OutOfScopeType, 'saldo_alvo' | 'alerta_valor' | 'config_categoria'>;
+    const intro: Record<FallbackType, string> = {
       transferencia:
         '🙏 Essa não é uma função que eu tenho — eu não faço *transferências nem pago contas*. Pra isso você usa o app do seu banco.',
       investimento:
@@ -2386,7 +2415,7 @@ class OutOfScopeDetector {
       `• Pedir relatórios: "resumo da semana", "lista das minhas despesas"\n\n` +
       `No painel https://donawilma.com.br você define *metas por categoria* — quando ultrapassar, eu te aviso aqui automaticamente.`;
 
-    return intro[type as Exclude<OutOfScopeType, 'saldo_alvo' | 'alerta_valor'>] + fallback;
+    return intro[type as FallbackType] + fallback;
   }
 }
 
@@ -3593,6 +3622,18 @@ class WhatsAppAgent {
       switch (nlpResult.intent) {
         case 'add_transaction':
           if (nlpResult.entities.amount && nlpResult.entities.type) {
+            // 🛡️ Sanity check: Gemini as vezes chuta amount em mensagens sem
+            // numero algum (bug reportado: "quero que você crie uma categoria
+            // alimentação" → NLP devolvia R\$ 80 do nada). Se o texto original
+            // nao tem nenhum digito, NAO e uma transacao — deixa cair pro
+            // fluxo generico de "nao entendi".
+            if (!/\d/.test(messageText)) {
+              console.warn('🛡️ NLP hallucinated amount (no digits in original message):', {
+                hallucinatedAmount: nlpResult.entities.amount,
+                originalText: messageText,
+              });
+              break;
+            }
             console.log('🤖 Adding transaction via NLP');
             const transaction: Partial<Transaction> = {
               amount: nlpResult.entities.amount,
