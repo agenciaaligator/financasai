@@ -93,6 +93,48 @@ interface GeminiOptions {
   model?: string;
 }
 
+/**
+ * Loga erro de integracao externa (Gemini, Meta, OpenAI, OCR) na tabela
+ * edge_function_errors. Nunca bloqueia o fluxo principal — qualquer falha
+ * na gravacao do log so vai pro console.
+ *
+ * Classificacao de errorClass (padronizada pra permitir alertas):
+ *   'timeout', 'rate-limit', 'auth', '4xx', '5xx', 'network', 'parse', 'other'
+ */
+async function logEdgeError(params: {
+  integration: string;
+  operation?: string;
+  errorClass?: string;
+  errorMessage?: string;
+  httpStatus?: number;
+  durationMs?: number;
+  userId?: string;
+  phoneNumber?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    const url = Deno.env.get('SUPABASE_URL');
+    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) return;
+    const client = createClient(url, key);
+    await client.rpc('log_edge_error', {
+      p_function_name: 'whatsapp-agent',
+      p_integration: params.integration,
+      p_operation: params.operation ?? null,
+      p_error_class: params.errorClass ?? null,
+      p_error_message: (params.errorMessage ?? '').slice(0, 2000),
+      p_http_status: params.httpStatus ?? null,
+      p_duration_ms: params.durationMs ?? null,
+      p_user_id: params.userId ?? null,
+      p_phone_number: params.phoneNumber ?? null,
+      p_request_id: null,
+      p_metadata: params.metadata ?? {},
+    });
+  } catch (e) {
+    console.warn('[logEdgeError] failed (non-blocking):', (e as Error).message);
+  }
+}
+
 async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): Promise<string> {
   const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
   if (!GEMINI_API_KEY) {
@@ -206,8 +248,16 @@ async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): 
         continue;
       }
 
-      // 4xx (client error) - nao retenta, loga e lanca
+      // 4xx/5xx final - loga pra observabilidade e lanca
       console.error(`❌ Gemini ${res.status}:`, errText.slice(0, 400));
+      await logEdgeError({
+        integration: 'gemini',
+        operation: 'callGemini',
+        errorClass: res.status === 429 ? 'rate-limit' : (res.status >= 500 ? '5xx' : '4xx'),
+        errorMessage: errText.slice(0, 1000),
+        httpStatus: res.status,
+        metadata: { model, attempt: attempt + 1 },
+      });
       throw new Error(`Erro na API Gemini: ${res.status}`);
     } catch (err: unknown) {
       clearTimeout(timer);
@@ -216,6 +266,14 @@ async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): 
         console.warn(`⚠️ Gemini timeout após ${timeout}ms (tentativa ${attempt + 1})`);
         lastErr = new Error('Gemini timeout');
         if (attempt < maxRetries) continue;
+        await logEdgeError({
+          integration: 'gemini',
+          operation: 'callGemini',
+          errorClass: 'timeout',
+          errorMessage: `Gemini timeout após ${timeout}ms em ${maxRetries + 1} tentativas`,
+          durationMs: timeout,
+          metadata: { model, timeoutMs: timeout, maxRetries },
+        });
         throw new Error('Gemini não respondeu a tempo');
       }
       throw err;
@@ -4185,7 +4243,24 @@ class WhatsAppAgent {
         imageId: message.image?.id,
         hasUserId: !!session.user_id
       });
-      
+
+      // Log pra observabilidade (admin ve em /admin/health)
+      const errMsgRaw = (error.message || '').toLowerCase();
+      let errClass = 'other';
+      if (errMsgRaw.includes('timeout') || errMsgRaw.includes('não respondeu') || errMsgRaw.includes('nao respondeu')) errClass = 'timeout';
+      else if (errMsgRaw.includes('404')) errClass = '4xx';
+      else if (errMsgRaw.includes('api gemini')) errClass = '4xx';
+      else if (errMsgRaw.includes('rate')) errClass = 'rate-limit';
+      await logEdgeError({
+        integration: 'gemini-vision',
+        operation: 'ocr-nota-fiscal',
+        errorClass: errClass,
+        errorMessage: error.message,
+        userId: session.user_id ?? undefined,
+        phoneNumber: session.phone_number ?? undefined,
+        metadata: { imageId: message.image?.id },
+      });
+
       let errorMsg = '❌ Não consegui ler sua nota fiscal dessa vez.\n\n';
 
       // Classificacao de erro mais util (antes 'API' era confuso — user achava
