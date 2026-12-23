@@ -1052,6 +1052,12 @@ class TransactionParser {
   // Função auxiliar para limpar o título
   private static cleanTitle(title: string): string {
     return title
+      // Remove verbos de transacao no inicio ('paguei a luz' → 'a luz',
+      // 'gastei com farmacia' → 'com farmacia'). Depois a prox linha
+      // tira a preposicao que sobra. Cobre: paguei, pagar, gastei,
+      // gasto, comprei, comprar, recebi, receber, ganhei, faturei,
+      // vendi, quitei.
+      .replace(/^(paguei|pagar|pago|gastei|gasto|comprei|comprar|recebi|receber|ganhei|ganho|faturei|vendi|quitei)\s+/i, '')
       .replace(/^(na|no|em|de|para|com|a|o|as|os)\s+/i, '') // Remove preposições iniciais
       .replace(/[.,!?]+$/, '') // Remove pontuação final
       .trim();
