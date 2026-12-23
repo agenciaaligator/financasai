@@ -44,11 +44,8 @@ CREATE POLICY "Admins read edge_function_errors"
   FOR SELECT
   TO authenticated
   USING (
-    EXISTS (
-      SELECT 1 FROM public.user_roles ur
-      WHERE ur.user_id = auth.uid()
-        AND ur.role IN ('admin', 'master')
-    )
+    has_role(auth.uid(), 'admin'::app_role)
+    OR is_master_user(auth.uid())
   );
 
 -- Service role bypassa RLS, nao precisa policy de INSERT.
