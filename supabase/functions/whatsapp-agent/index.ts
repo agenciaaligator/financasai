@@ -1128,12 +1128,16 @@ class TransactionParser {
     );
 
     // Junta valor e centavos separados por espaço: "120 00 de gasolina" → "120,00 de gasolina".
-    // Whisper transcreve "cento e vinte reais e zero centavos" como "120 00", e alguns usuários
-    // digitam sem vírgula. Só junta quando os 2 dígitos vêm seguidos de preposição
-    // OU quando estão no fim da string, pra não confundir com "120 2 pizzas".
+    // Whisper transcreve "cento e vinte reais e zero centavos" como "120 00", e iPhone
+    // as vezes envia "331 50 outros" sem virgula. Casa em 3 cenarios:
+    // 1) depois de verbo transacional → "gastei 331 50 outros" → "gastei 331,50 outros"
+    // 2) seguidos de preposicao → "120 00 de gasolina" → "120,00 de gasolina"
+    // 3) fim de string → "gastei alimentacao r 30 00" → "30,00"
+    // Nao casa em "120 2 pizzas" porque o 2o grupo precisa ter exatamente 2 digitos.
     workingText = workingText
+      .replace(/\b(gastei|gasto|comprei|paguei|pago|recebi|ganhei|usei|debitei|vendi)\s+(\d+)\s+(\d{2})\b(?!\d)/gi, '$1 $2,$3')
       .replace(/\b(\d+)\s+(\d{2})\s+(?=de|da|do|em|no|na)\b/gi, '$1,$2 ')
-      .replace(/\b(\d+)\s+(\d{2})\s*$/g, '$1,$2'); // fim de string: "gastei alimentacao r 30 00" → "30,00"
+      .replace(/\b(\d+)\s+(\d{2})\s*$/g, '$1,$2');
     
     console.log('🔵 Parser: Working text after sanitization:', { 
       original: text, 
@@ -1142,17 +1146,20 @@ class TransactionParser {
     });
     
     // Patterns ATUALIZADOS para máxima tolerância com números brasileiros
+    // IMPORTANTE: preposicoes 'na|no|em|de|com|para|a|o' precisam de \s DEPOIS
+    // senao o engine come a primeira letra do titulo quando ele comeca com 'o'
+    // (outros → 'o'+'utros') ou 'a' (alimentacao → 'a'+'limentacao').
     const patterns = [
       // Pattern 1: "gasto/despesa/receita X Y" - super flexível
       // Verbos ausentes aqui caem na IA: alguns segundos e um custo por mensagem
       // que o regex resolve em milissegundos.
-      /^(gasto|gastei|receita|recebi|ganhei|ganho|faturei|vendi|despesa|entrada|saida|paguei|comprei)\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s*(?:na|no|em|de|com|para|a|o)?\s*(.+)?$/i,
+      /^(gasto|gastei|receita|recebi|ganhei|ganho|faturei|vendi|despesa|entrada|saida|paguei|comprei)\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)(?:\s+(?:na|no|em|de|com|para|a|o)\s+)?\s*(.+)?$/i,
       // Pattern 2: "+100 freelance" ou "-30 combustível"
       /^([+-])\s*(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(.+)$/i,
       // Pattern 3: "50 mercado" (assume despesa)
       /^(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(.+)$/i,
       // Pattern 4: "gastei X na/em Y"
-      /^gastei\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)\s+(?:na|no|em|de|com|para|a|o)?\s*(.+)$/i,
+      /^gastei\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)(?:\s+(?:na|no|em|de|com|para|a|o)\s+)?\s*(.+)$/i,
       // Pattern 5: "netflix 50" / "mercado 150" (titulo primeiro, valor no fim)
       // Cobre o caso curto comum que caia no NLP Gemini (lento). Sem verbos.
       /^([a-zA-ZÀ-ÿ][a-zA-ZÀ-ÿ\s]{0,60})\s+(\d+(?:[.,]\d{3})*(?:[.,]\d{2})?)$/i
