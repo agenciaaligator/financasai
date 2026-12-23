@@ -135,7 +135,81 @@ async function logEdgeError(params: {
   }
 }
 
+/**
+ * Wrapper com fallback automático de modelo.
+ *
+ * Se o modelo primário (gemini-3.6-flash) falhar com erro recuperável
+ * (timeout, 429 rate-limit, 5xx), tenta automaticamente o fallback
+ * (gemini-3.5-flash) antes de desistir.
+ *
+ * - Fallback só é tentado quando o usuário NÃO passa model explícito
+ *   (respeita escolha quando houver).
+ * - Loga trigger do fallback em edge_function_errors (operation:
+ *   'model-fallback') — isso é captado pelo alert-watcher e vira
+ *   notificação WhatsApp pro admin se houver muitos fallbacks (3+/10min).
+ * - Se ambos modelos falharem, loga 'both-models-failed' (critico).
+ *
+ * Modelos candidatos ao fallback (nessa ordem):
+ *   1. gemini-3.5-flash (ainda ativo em nov/2026, antecessor direto do 3.6)
+ */
 async function callGemini(messages: GeminiMessage[], opts: GeminiOptions = {}): Promise<string> {
+  const DEFAULT_PRIMARY = 'gemini-3.6-flash';
+  const DEFAULT_FALLBACK = 'gemini-3.5-flash';
+
+  // Se o usuario escolheu modelo explicito, respeita e nao troca sozinho
+  if (opts.model && opts.model !== DEFAULT_PRIMARY) {
+    return await callGeminiInternal(messages, opts);
+  }
+
+  try {
+    return await callGeminiInternal(messages, { ...opts, model: DEFAULT_PRIMARY });
+  } catch (err) {
+    const msg = ((err as Error)?.message || '').toLowerCase();
+    const isRecoverable =
+      msg.includes('timeout') ||
+      msg.includes('não respondeu') ||
+      msg.includes('nao respondeu') ||
+      msg.includes('429') ||
+      msg.includes('500') ||
+      msg.includes('502') ||
+      msg.includes('503') ||
+      msg.includes('504');
+
+    if (!isRecoverable) {
+      // Erro nao recuperavel (4xx, resposta vazia, etc) — nao vale fallback
+      throw err;
+    }
+
+    console.warn(`⚠️ callGemini: ${DEFAULT_PRIMARY} falhou com erro recuperável, tentando fallback ${DEFAULT_FALLBACK}...`);
+    await logEdgeError({
+      integration: 'gemini',
+      operation: 'model-fallback',
+      errorClass: 'fallback-triggered',
+      errorMessage: `${DEFAULT_PRIMARY} falhou, tentando ${DEFAULT_FALLBACK}: ${(err as Error).message}`,
+      metadata: { primary: DEFAULT_PRIMARY, fallback: DEFAULT_FALLBACK },
+    });
+
+    try {
+      const result = await callGeminiInternal(messages, { ...opts, model: DEFAULT_FALLBACK });
+      console.log(`✅ callGemini: fallback ${DEFAULT_FALLBACK} funcionou`);
+      return result;
+    } catch (err2) {
+      // Ambos falharam — critico
+      console.error(`❌ callGemini: primario E fallback falharam`);
+      await logEdgeError({
+        integration: 'gemini',
+        operation: 'both-models-failed',
+        errorClass: 'critical',
+        errorMessage: `Primario (${DEFAULT_PRIMARY}) E fallback (${DEFAULT_FALLBACK}) falharam. Ultimo erro: ${(err2 as Error).message}`,
+        metadata: { primary: DEFAULT_PRIMARY, fallback: DEFAULT_FALLBACK },
+      });
+      // Lanca o erro original (primario) pra preservar diagnostico
+      throw err;
+    }
+  }
+}
+
+async function callGeminiInternal(messages: GeminiMessage[], opts: GeminiOptions = {}): Promise<string> {
   const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
   if (!GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY não configurado nos secrets do Supabase');
