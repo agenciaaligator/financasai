@@ -1101,6 +1101,10 @@ class TransactionParser {
     let workingText = textWithoutDate
       .replace(/\br\$\s*/gi, '') // Remove "R$"
       .replace(/\breais?\b/gi, '') // Remove "reais" ou "real"
+      // Whisper transcreve "R$" como "r" solto antes de numero: "alimentacao r 30" → "alimentacao 30"
+      .replace(/\br\s+(?=\d)/gi, '')
+      // Remove pontuacao final que Whisper costuma adicionar: "...30 00." → "...30 00"
+      .replace(/[.!?]+\s*$/, '')
       .trim();
 
     // 💰 Expande "N mil" / "N milhão" / "Nk" / "N k" pra numero completo
@@ -4742,6 +4746,17 @@ class WhatsAppAgent {
           if (messageText.trim().length < 2) {
             return {
               response: '❌ Título muito curto. Digite pelo menos 2 caracteres.',
+              sessionData
+            };
+          }
+          // 🛡️ Fix UX: palavras curtas de confirmacao (ok, recebido, sim) viravam
+          // titulo por engano — o user achava que estava confirmando a edicao.
+          // Pede confirmacao explicita antes de salvar.
+          const confirmationLikeWords = /^(ok|sim|yes|confirmo|confirmado|recebido|entendi|blz|beleza|valeu|certo|pode\s*ser|aceito|positivo|afirmativo|ciente|👍|✅)$/i;
+          if (confirmationLikeWords.test(messageText.trim())) {
+            return {
+              response: `🤔 Isso é o novo título ou você está confirmando?\n\n` +
+                        `Se é o novo título mesmo, digite *"sim"* na próxima mensagem — ou envie o nome correto (ex: "Supermercado", "Uber", "Netflix").`,
               sessionData
             };
           }
