@@ -8,7 +8,8 @@ import { AdminStats } from "./AdminStats";
 import { MessagesManagement } from "./MessagesManagement";
 import { WhatsAppUsageManagement } from "./WhatsAppUsageManagement";
 import { AffiliatesManagement } from "./AffiliatesManagement";
-import { Shield, Users, CreditCard, BarChart3, Mail, MessageCircle, Share2 } from "lucide-react";
+import { HealthDashboard } from "./HealthDashboard";
+import { Shield, Users, CreditCard, BarChart3, Mail, MessageCircle, Share2, Activity } from "lucide-react";
 import { LanguageFlagSelector } from "@/components/LanguageFlagSelector";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
@@ -18,7 +19,7 @@ import { buildSiteUrl } from "@/lib/siteUrl";
 // com o ?tab= do FinancialDashboard/sidebar). Fallback para sessionStorage.
 const STORAGE_KEY = "admin_active_tab";
 const SUB_PARAM = "sub";
-const VALID_TABS = ["stats", "users", "subscriptions", "whatsapp-usage", "affiliates", "messages"] as const;
+const VALID_TABS = ["stats", "users", "subscriptions", "whatsapp-usage", "affiliates", "messages", "health"] as const;
 type AdminTab = typeof VALID_TABS[number];
 
 const isValidTab = (v: string | null | undefined): v is AdminTab =>
@@ -148,7 +149,7 @@ export function AdminPanel() {
       >
         {/* Tabs: grid 3x2 no mobile pra todas visíveis, grid 6 no desktop */}
         <div>
-          <TabsList className="grid grid-cols-3 lg:grid-cols-6 gap-1 md:gap-2 h-auto w-full">
+          <TabsList className="grid grid-cols-3 lg:grid-cols-7 gap-1 md:gap-2 h-auto w-full">
             <TabsTrigger value="stats" className="flex items-center gap-2 whitespace-nowrap">
               <BarChart3 className="h-4 w-4 shrink-0" />
               <span className="text-xs sm:text-sm">{t('admin.stats')}</span>
@@ -182,6 +183,10 @@ export function AdminPanel() {
                   {newMessagesCount > 99 ? "99+" : newMessagesCount}
                 </Badge>
               )}
+            </TabsTrigger>
+            <TabsTrigger value="health" className="flex items-center gap-2 whitespace-nowrap">
+              <Activity className="h-4 w-4 shrink-0" />
+              <span className="text-xs sm:text-sm">Saúde</span>
             </TabsTrigger>
           </TabsList>
         </div>
@@ -226,6 +231,10 @@ export function AdminPanel() {
 
         <TabsContent value="messages" className="space-y-4">
           <MessagesManagement />
+        </TabsContent>
+
+        <TabsContent value="health" className="space-y-4">
+          <HealthDashboard />
         </TabsContent>
       </Tabs>
     </div>
