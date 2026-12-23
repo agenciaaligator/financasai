@@ -2324,13 +2324,15 @@ class OutOfScopeDetector {
 
     // Alerta por valor (meta orçamentária pedida por voz)
     // "me avise quando gastar 5000", "quando chegar em 5000 me avisa",
-    // "limite de 5000", "teto de 5000", "não quero passar de 5000"
+    // "meta de gastar no máximo 2000", "limite de 500", "no máximo 1000",
+    // "orçamento de 3000", "teto de gastos", "não quero passar de 500"
     const alertaValor =
       /\b(me\s+)?avis[aeo]\w*\s+(quando|se|caso)\s+(eu\s+)?(gast\w*|chegar|passar|atingir)\b/.test(t) ||
       /\b(quando|se)\s+(eu\s+)?(gast\w*|chegar|passar|atingir)\b.*\b(me\s+)?avis\w*\b/.test(t) ||
-      /\b(limite|teto|meta|al[eé]rt\w*)\s+(de\s+|em\s+)?(r\$\s*)?(\d[\d\.,]*|mil)\b/.test(t) ||
+      /\b(limite|teto|meta|al[eé]rt\w*|or[cç]ament\w+)\b.{0,40}\b(\d[\d\.,]*|mil)\b/.test(t) ||
       /\bn[aã]o\s+(quero|posso|pode|deixe)\s+(eu\s+)?(gast\w*|passar)\b/.test(t) ||
-      /\b(avisa|avise)\s+(quando|se)\s+(eu\s+)?.{0,40}(gast\w*|chegar|passar)/i.test(t);
+      /\b(avisa|avise)\s+(quando|se)\s+(eu\s+)?.{0,40}(gast\w*|chegar|passar)/i.test(t) ||
+      /\bno\s+m[áa]ximo\s+(r\$\s*)?(\d[\d\.,]*|mil)\b/.test(t);
     if (alertaValor) return { type: 'alerta_valor' };
 
     // Transferência / pagamento de boleto
