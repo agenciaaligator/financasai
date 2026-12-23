@@ -30,10 +30,10 @@ async function sendWhatsAppAlert(
   phoneNumber: string,
   message: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const token = Deno.env.get("WHATSAPP_API_TOKEN");
+  const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
   const phoneId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
   if (!token || !phoneId) {
-    return { ok: false, error: "WHATSAPP_API_TOKEN ou WHATSAPP_PHONE_NUMBER_ID nao configurado" };
+    return { ok: false, error: "WHATSAPP_ACCESS_TOKEN ou WHATSAPP_PHONE_NUMBER_ID nao configurado" };
   }
 
   try {
