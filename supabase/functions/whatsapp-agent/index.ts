@@ -1120,8 +1120,10 @@ class TransactionParser {
       else if (u === 'k') multiplier = 1000;
       return String(Math.round(n * multiplier));
     };
+    // Usa \p{L} (letra Unicode) com flag 'u' pq \b nao reconhece acentos
+    // como word char — "milhão" ficava com \b inconsistente entre runtimes.
     workingText = workingText.replace(
-      /\b(\d+(?:[.,]\d+)?)\s*(mil|milhao|milhão|milhoes|milhões|mi|mih|k)\b/gi,
+      /(\d+(?:[.,]\d+)?)\s*(mil|milhao|milhão|milhoes|milhões|mi|mih|k)(?!\p{L}|\d)/giu,
       expandNumberShortcut
     );
 
