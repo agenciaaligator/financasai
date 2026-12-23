@@ -2336,9 +2336,11 @@ class OutOfScopeDetector {
     if (alertaValor) return { type: 'alerta_valor' };
 
     // Transferência / pagamento de boleto
+    // Cobre: faz/manda/envia um pix, pix pra fulano, transfere X, pagar boleto
     const transferencia =
-      /\b(transfer[ei]r?|enviar\s+dinheiro|mandar\s+dinheiro|pagar\s+(boleto|conta\s+de))\b/.test(t) ||
-      /\b(fazer\s+um\s+pix|realizar\s+pix|mandar\s+pix)\b/.test(t);
+      /\b(transfer[ei]r?|enviar\s+dinheiro|mandar\s+dinheiro|envia\s+dinheiro|manda\s+dinheiro|pagar\s+(boleto|conta\s+de))\b/.test(t) ||
+      /\b(fa[çc]\w*|faz\w*|manda\w*|mande|envia\w*|envie|realiz\w*|transfer\w*)\s+(um\s+)?pix\b/.test(t) ||
+      /\bpix\s+(pra|para|pro|p\/)\b/.test(t);
     if (transferencia) return { type: 'transferencia' };
 
     // Investimento (cobre conjugações: investi, investiu, investimento(s), etc)
