@@ -1607,6 +1607,9 @@ class ReceiptOCR {
   }> {
     console.log('🤖 Analisando nota fiscal com Gemini Vision...');
 
+    // OCR de nota fiscal demora 14s mediana no Gemini Vision (p95=30s,
+    // p99=33s segundo metricas do Cloud). Default de 8s causava timeout
+    // em quase todo OCR. Use 45s + 1 retry: cobre p99 com folga.
     const content: string = await callGemini([
       {
         role: 'user',
@@ -1684,12 +1687,12 @@ REGRAS DE CAMPO:
         ]
       }
     ], {
-      // Usa o default (gemini-2.5-flash) com thinkingBudget: 0 (ja
-      // setado no helper) e maxTokens: 2000 (margem grande pra caso
-      // sobre thinking latente). gemini-2.0-flash foi descontinuado
-      // pelo Google (nov/2026).
       temperature: 0.2,
       maxTokens: 2000,
+      // Timeout alto: OCR precisa de 30s+. Com 1 retry cobre p99 (33s)
+      // mesmo se primeira tentativa der timeout breve.
+      timeoutMs: 45000,
+      retries: 1,
     });
 
     console.log('🤖 Resposta Gemini Vision (length:', content.length, '):', content);
@@ -4183,23 +4186,24 @@ class WhatsAppAgent {
         hasUserId: !!session.user_id
       });
       
-      let errorMsg = '❌ Não consegui processar a nota fiscal.\n\n';
-      
-      if (error.message?.includes('404')) {
-        errorMsg += '⚠️ Imagem não encontrada no WhatsApp. Tente enviar novamente.\n\n';
-      } else if (error.message?.includes('timeout')) {
-        errorMsg += '⏱️ O processamento demorou muito. Tente com uma imagem menor.\n\n';
-      } else if (error.message?.includes('API')) {
-        errorMsg += '🤖 Serviço de OCR temporariamente indisponível.\n\n';
+      let errorMsg = '❌ Não consegui ler sua nota fiscal dessa vez.\n\n';
+
+      // Classificacao de erro mais util (antes 'API' era confuso — user achava
+      // que todo o sistema parou). Agora distingue timeout da IA, imagem com
+      // problema, e erro geral com mensagem acionavel.
+      const errMsgLower = (error.message || '').toLowerCase();
+      if (errMsgLower.includes('404')) {
+        errorMsg += '⚠️ A imagem expirou no WhatsApp. Reenvia por favor.\n\n';
+      } else if (errMsgLower.includes('timeout') || errMsgLower.includes('não respondeu a tempo') || errMsgLower.includes('nao respondeu a tempo')) {
+        errorMsg += '⏱️ A leitura demorou mais do que o normal. Tenta de novo em alguns segundos — se repetir, envia uma foto só da parte com valor e itens.\n\n';
       } else {
         errorMsg += `Tente:\n` +
-                   `• Foto mais nítida\n` +
-                   `• Boa iluminação\n` +
-                   `• Nota fiscal completa na imagem\n` +
+                   `• Foto mais nítida e sem reflexo\n` +
+                   `• Enquadrar a nota inteira (cabeçalho, itens, total)\n` +
                    `• Imagem menor que 5MB\n\n`;
       }
-      
-      errorMsg += `Ou adicione manualmente: "gastei 50 mercado"`;
+
+      errorMsg += `Ou lança em texto: *gastei 50 mercado* — funciona do mesmo jeito 👍`;
       
       return {
         response: errorMsg,
