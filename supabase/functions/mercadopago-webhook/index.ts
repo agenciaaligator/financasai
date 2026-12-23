@@ -10,6 +10,90 @@ const logStep = (step: string, details?: any) => {
   console.log(`[MERCADOPAGO-WEBHOOK] ${step}${detailsStr}`);
 };
 
+/**
+ * Erro interno (nosso lado: DB, env var missing, bug).
+ * Faz o webhook retornar 500 pro MP, que vai retentar a notificacao.
+ * Erros do payload (parse ruim, external_reference invalido) NAO sao
+ * InternalError — ja que MP retentar o mesmo payload malformado nao
+ * resolve.
+ */
+class InternalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InternalError";
+  }
+}
+
+/**
+ * Valida a assinatura HMAC-SHA256 do webhook Mercado Pago.
+ * Docs: https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
+ *
+ * Formato esperado:
+ *   Header x-signature: "ts=TIMESTAMP,v1=HASH"
+ *   Header x-request-id: GUID
+ *   Secret: setado em MERCADOPAGO_WEBHOOK_SECRET
+ *
+ * String a hashear: "id:DATA_ID;request-id:REQUEST_ID;ts:TS;"
+ *
+ * Se o secret NAO estiver configurado, loga aviso e deixa passar
+ * (modo fallback pra nao quebrar producao enquanto a configuracao
+ * nao e feita no dashboard do MP).
+ */
+async function validateMPSignature(
+  req: Request,
+  dataId: string
+): Promise<{ ok: boolean; reason?: string }> {
+  const secret = Deno.env.get("MERCADOPAGO_WEBHOOK_SECRET");
+
+  if (!secret) {
+    logStep("⚠️  MERCADOPAGO_WEBHOOK_SECRET nao configurado — sinatura NAO validada (modo fallback)");
+    return { ok: true, reason: "no-secret-configured" };
+  }
+
+  const signatureHeader = req.headers.get("x-signature");
+  const requestId = req.headers.get("x-request-id");
+
+  if (!signatureHeader || !requestId) {
+    return { ok: false, reason: "missing-headers" };
+  }
+
+  // Parse "ts=NNN,v1=HASH"
+  const parts = signatureHeader.split(",").reduce((acc, p) => {
+    const [k, v] = p.trim().split("=");
+    if (k && v) acc[k] = v;
+    return acc;
+  }, {} as Record<string, string>);
+
+  const ts = parts["ts"];
+  const v1 = parts["v1"];
+
+  if (!ts || !v1) {
+    return { ok: false, reason: "malformed-signature-header" };
+  }
+
+  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+
+  // HMAC-SHA256 do manifest com o secret
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, encoder.encode(manifest));
+  const sigHex = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  if (sigHex !== v1) {
+    return { ok: false, reason: "signature-mismatch" };
+  }
+
+  return { ok: true };
+}
+
 async function sendWhatsAppMessage(to: string, message: string): Promise<boolean> {
   const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
   const phoneId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
@@ -70,9 +154,19 @@ Deno.serve(async (req) => {
       });
     }
 
+    // --- Valida assinatura HMAC ANTES de qualquer trabalho caro ---
+    const sig = await validateMPSignature(req, paymentId);
+    if (!sig.ok) {
+      logStep("❌ Assinatura MP invalida — request descartado", { reason: sig.reason });
+      return new Response(JSON.stringify({ error: "invalid signature" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // --- Fetch payment details from Mercado Pago ---
     const mpToken = Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
-    if (!mpToken) throw new Error("MERCADOPAGO_ACCESS_TOKEN not set");
+    if (!mpToken) throw new InternalError("MERCADOPAGO_ACCESS_TOKEN not set");
 
     const paymentRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
       headers: { Authorization: `Bearer ${mpToken}` },
@@ -87,7 +181,9 @@ Deno.serve(async (req) => {
     }
 
     const payment = await paymentRes.json();
-    logStep("Payment fetched", { id: payment.id, status: payment.status, external_reference: payment.external_reference });
+    // Nao logar external_reference aqui — contem email do usuario (LGPD).
+    // Vai ser desserializado e os campos seguros logados logo abaixo.
+    logStep("Payment fetched", { id: payment.id, status: payment.status });
 
     // Money went back to the payer — revoke the access it had granted.
     if (["refunded", "cancelled", "charged_back"].includes(payment.status)) {
@@ -138,7 +234,8 @@ Deno.serve(async (req) => {
     try {
       refData = JSON.parse(payment.external_reference);
     } catch {
-      logStep("Could not parse external_reference", { raw: payment.external_reference });
+      // Nao logar o raw aqui — pode conter dados sensiveis.
+      logStep("Could not parse external_reference (invalid JSON)");
       return new Response(JSON.stringify({ error: "Invalid external_reference" }), {
         status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -194,7 +291,8 @@ Deno.serve(async (req) => {
 
     if (subError) {
       logStep("Error upserting subscription", { error: subError.message });
-      throw subError;
+      // Erro de DB → InternalError pra retornar 500 e MP retentar
+      throw new InternalError(`DB upsert user_subscriptions failed: ${subError.message}`);
     }
     logStep("Subscription activated via Pix");
 
@@ -287,9 +385,14 @@ Deno.serve(async (req) => {
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    logStep("ERROR", { message: msg });
-    return new Response(JSON.stringify({ error: msg }), {
-      status: 200, // Always 200 to avoid Mercado Pago retries on our errors
+    const isInternal = error instanceof InternalError;
+    logStep("ERROR", { message: msg, internal: isInternal });
+
+    // Erro NOSSO (DB, env var, bug) → 500 pra MP retentar.
+    // Erro do payload (JSON ruim, tipo nao esperado) → 200 pra MP nao
+    // retentar o mesmo payload malformado.
+    return new Response(JSON.stringify({ error: isInternal ? "internal error" : msg }), {
+      status: isInternal ? 500 : 200,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
