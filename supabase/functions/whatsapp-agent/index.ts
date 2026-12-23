@@ -1103,6 +1103,24 @@ class TransactionParser {
       .replace(/\breais?\b/gi, '') // Remove "reais" ou "real"
       .trim();
 
+    // 💰 Expande "N mil" / "N milhão" / "Nk" / "N k" pra numero completo
+    // ANTES do parse. Brasileiro fala "10 mil", "500 mil", "1 milhao" naturalmente.
+    // Sem isso, "recebi 10 mil" vira amount=10 + title="Mil" (bug reportado).
+    // Casa "10 mil", "10mil", "10 mi", "10mi", "10k", "10 k".
+    const expandNumberShortcut = (match: string, num: string, unit: string): string => {
+      const n = parseFloat(num.replace(',', '.'));
+      let multiplier = 1;
+      const u = unit.toLowerCase();
+      if (u === 'mil') multiplier = 1000;
+      else if (u === 'milhao' || u === 'milhão' || u === 'milhoes' || u === 'milhões' || u === 'mi' || u === 'mih') multiplier = 1000000;
+      else if (u === 'k') multiplier = 1000;
+      return String(Math.round(n * multiplier));
+    };
+    workingText = workingText.replace(
+      /\b(\d+(?:[.,]\d+)?)\s*(mil|milhao|milhão|milhoes|milhões|mi|mih|k)\b/gi,
+      expandNumberShortcut
+    );
+
     // Junta valor e centavos separados por espaço: "120 00 de gasolina" → "120,00 de gasolina".
     // Whisper transcreve "cento e vinte reais e zero centavos" como "120 00", e alguns usuários
     // digitam sem vírgula. Só junta quando os 2 dígitos vêm seguidos de preposição
@@ -1200,8 +1218,12 @@ class TransactionParser {
           });
         } else {
           // Pattern 5: "titulo valor" (netflix 50, mercado 150, uber 25)
-          type = 'expense';
+          // Infere income quando o titulo tem palavra forte de receita
+          // (vendas, salario, freelance, etc). Senao, default despesa.
           const rawTitle = match[1] || '';
+          const titleLower = rawTitle.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          const isIncomeTitle = /\b(salario|freelance|freela|vendas?|receita|recebi|ganhei?|faturei?|premio|bonus|comissao|dividendo|rendimento|lucro|salarios?)\b/i.test(titleLower);
+          type = isIncomeTitle ? 'income' : 'expense';
           amount = parseBrazilianNumber(match[2]);
           title = this.cleanTitle(rawTitle);
           console.log('✅ Parser: Pattern 5 matched (titulo + valor) -', {
@@ -1209,7 +1231,8 @@ class TransactionParser {
             rawTitle,
             rawAmount: match[2],
             parsedAmount: amount,
-            cleanTitle: title
+            cleanTitle: title,
+            incomeInferred: isIncomeTitle
           });
         }
 
@@ -3289,46 +3312,58 @@ class WhatsAppAgent {
     // Normalizar e remover acentos para aceitar "relatorio" e "relatório"
     const removeAccents = (str: string) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const normalizedNoAccents = removeAccents(normalizedText);
-    
-    // "hoje" ou "relatorio dia" -> relatório do dia
-    if (normalizedText === 'hoje' || normalizedNoAccents.includes('relatorio dia') || normalizedNoAccents.includes('extrato dia')) {
+
+    // 🔧 Detecta palavras de RELATORIO e PERIODO separadamente.
+    // Permite frases naturais: "me envie o relatorio de hoje",
+    // "resumo da semana", "extrato do mes", "balanco anual" etc.
+    const hasReportWord = /\b(relatori|extrato|resumo|balanc)/.test(normalizedNoAccents);
+    const hasDayWord = /\b(hoje|dia de hoje|do dia)\b/.test(normalizedNoAccents);
+    const hasWeekWord = /\b(semana|semanal|7\s*dias|ultima\s*semana)\b/.test(normalizedNoAccents);
+    const hasMonthWord = /\b(mes|mensal|do mes|este mes|neste mes)\b/.test(normalizedNoAccents);
+    const hasYearWord = /\b(ano|anual|do ano|este ano|neste ano)\b/.test(normalizedNoAccents);
+
+    // "hoje" sozinho OU "relatorio/extrato/resumo + hoje/dia"
+    if (normalizedText === 'hoje' ||
+        (hasReportWord && hasDayWord) ||
+        normalizedNoAccents.includes('relatorio dia') ||
+        normalizedNoAccents.includes('extrato dia')) {
       console.log('🔵 COMMAND DETECTED: relatorio dia');
-      console.log('REPORT_TYPE: day');
       return {
         response: await this.generateAIReport(session.user_id!, 'day'),
         sessionData
       };
     }
 
-    // "semana" ou "relatorio semana" -> relatório da semana
-    if (normalizedText.includes('semana') || normalizedNoAccents.includes('semanal') || 
-        normalizedNoAccents.includes('relatorio semana') || normalizedNoAccents.includes('extrato semana')) {
+    // "semana" sozinho OU "relatorio/extrato/resumo + semana"
+    if ((hasReportWord && hasWeekWord) ||
+        normalizedText.includes('semana') ||
+        normalizedNoAccents.includes('semanal')) {
       console.log('🔵 COMMAND DETECTED: relatorio semana');
-      console.log('REPORT_TYPE: week');
       return {
         response: await this.generateAIReport(session.user_id!, 'week'),
         sessionData
       };
     }
 
-    // "mes", "mês", "relatorio mes", "extrato" -> relatório mensal
-    // IMPORTANTE: "saldo" NÃO deve cair aqui!
-    if (removeAccents(normalizedText).includes('mes') || normalizedText.includes('mensal') || 
-        normalizedNoAccents.includes('relatorio mes') || normalizedNoAccents.includes('extrato mes') ||
-        normalizedNoAccents === 'relatorio' || normalizedNoAccents === 'extrato') {
-      console.log('🔵 COMMAND DETECTED: relatorio mensal (variant:', messageText, ')');
-      console.log('REPORT_TYPE: month');
+    // "mes/mensal" sozinho OU "relatorio/extrato/resumo + mes" OU "relatorio" sozinho
+    if ((hasReportWord && hasMonthWord) ||
+        normalizedNoAccents.includes('mensal') ||
+        normalizedNoAccents === 'relatorio' ||
+        normalizedNoAccents === 'extrato' ||
+        normalizedNoAccents === 'resumo' ||
+        /\bmes\b/.test(normalizedNoAccents)) {
+      console.log('🔵 COMMAND DETECTED: relatorio mensal');
       return {
         response: await this.generateAIReport(session.user_id!, 'month'),
         sessionData
       };
     }
 
-    // "ano" ou "relatorio ano" -> relatório anual
-    if (normalizedText.includes('ano') || normalizedText.includes('anual') || 
-        normalizedNoAccents.includes('relatorio ano') || normalizedNoAccents.includes('extrato ano')) {
+    // "ano/anual" sozinho OU "relatorio/extrato/resumo + ano"
+    if ((hasReportWord && hasYearWord) ||
+        normalizedNoAccents.includes('anual') ||
+        /\bano\b/.test(normalizedNoAccents)) {
       console.log('🔵 COMMAND DETECTED: relatorio anual');
-      console.log('REPORT_TYPE: year');
       return {
         response: await this.generateAIReport(session.user_id!, 'year'),
         sessionData
