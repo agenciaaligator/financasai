@@ -5202,7 +5202,7 @@ class WhatsAppAgent {
       return {
         response: finalResponse,
         transactionId: data.id,
-        sendButtons: !isRecurring, // Don't send buttons if we're asking about recurring
+        sendButtons: !isFixedRecurring, // Don't send buttons if we're asking about recurring
         pendingRecurring
       };
     } catch (error) {
