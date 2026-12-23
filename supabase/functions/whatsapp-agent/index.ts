@@ -2339,9 +2339,9 @@ class OutOfScopeDetector {
       /\b(fazer\s+um\s+pix|realizar\s+pix|mandar\s+pix)\b/.test(t);
     if (transferencia) return { type: 'transferencia' };
 
-    // Investimento
+    // Investimento (cobre conjugações: investi, investiu, investimento(s), etc)
     const investimento =
-      /\b(investir|aplicar|comprar\s+a[cç][oõ]es?|vender\s+a[cç][oõ]es?|tesouro\s+direto|cdb|cdi|fii|etf|cripto|bitcoin|dolar|d[óo]lar)\b/.test(t);
+      /\b(investi\w*|aplica\w*|aplique\w*|a[cç][oõ]es|a[cç][aã]o\s+(da|do|na|no)\s+(bolsa|empresa)|tesouro\s+direto|cdb|cdi|fii|etf|cripto|bitcoin|dolar|d[óo]lar|bolsa\s+de\s+valores|corretora|renda\s+fixa|renda\s+variavel|renda\s+vari[áa]vel)\b/.test(t);
     if (investimento) return { type: 'investimento' };
 
     // Conta compartilhada / múltiplos usuários
