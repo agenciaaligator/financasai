@@ -937,7 +937,7 @@ class AuthManager {
 }
 
 // Função para parsear números no formato brasileiro
-function parseBrazilianNumber(value: string): number {
+export function parseBrazilianNumber(value: string): number {
   // Remove todos os pontos (separador de milhares)
   // Substitui vírgula por ponto (separador decimal)
   // Exemplos:
@@ -1180,7 +1180,7 @@ class DateParser {
   }
 }
 
-class TransactionParser {
+export class TransactionParser {
   // Função auxiliar para limpar o título
   private static cleanTitle(title: string): string {
     return title
@@ -2451,7 +2451,7 @@ type OutOfScopeType =
   | 'conta_compartilhada'
   | 'config_categoria';
 
-class OutOfScopeDetector {
+export class OutOfScopeDetector {
   static detect(text: string): { type: OutOfScopeType } | null {
     const t = text.toLowerCase();
 
@@ -8591,7 +8591,9 @@ Se não especificar hora, retorne scheduled_at: null.`
   }
 }
 
-serve(async (req) => {
+// Handler exportado pra permitir testes que importam de index.ts sem subir
+// o servidor HTTP (parsers.test.ts).
+export const handler = async (req: Request): Promise<Response> => {
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -9176,4 +9178,11 @@ serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
   }
-});
+};
+
+// Sobe o servidor HTTP apenas quando esse arquivo e o entry point
+// (producao, dev local). Durante testes (`deno test parsers.test.ts`)
+// o import.meta.main e false, entao nao instancia o servidor.
+if (import.meta.main) {
+  serve(handler);
+}

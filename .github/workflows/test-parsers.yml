@@ -1,0 +1,34 @@
+name: Test Parsers
+
+# Roda testes de regressao dos parsers do whatsapp-agent sempre que
+# houver mudanca no index.ts ou nos testes. Objetivo: impedir que
+# mudancas futuras reintroduzam bugs ja arrumados.
+#
+# Nao bloqueia deploy explicitamente, mas o deploy-functions.yml roda
+# em paralelo. Se esse workflow falhar, revisar antes de merge.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/whatsapp-agent/**'
+      - '.github/workflows/test-parsers.yml'
+  pull_request:
+    paths:
+      - 'supabase/functions/whatsapp-agent/**'
+      - '.github/workflows/test-parsers.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v2.x
+
+      - name: Run parser regression tests
+        run: deno test --allow-net supabase/functions/whatsapp-agent/parsers.test.ts
